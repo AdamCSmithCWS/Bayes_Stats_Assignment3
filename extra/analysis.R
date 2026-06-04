@@ -135,7 +135,8 @@ m1a<- ulam(
     sigma_b_for ~ dexp(1),
     log_scale ~ dnorm(0,10)
   ), data=birds_sub , chains=4, cores = 4,
-  cmdstan = TRUE)
+  cmdstan = TRUE,
+  log_lik = TRUE)
 
 #prior simulation
 # prior_m1 <- extract.prior(m1,pars = "b_for")
@@ -168,7 +169,8 @@ m2a<- ulam(
     #sp_bar ~ dnorm( 0 , 1.5 ),
     log_scale ~ dnorm(0,10)
   ), data=birds_sub , chains=4, cores = 4,
-  cmdstan = TRUE)
+  cmdstan = TRUE,
+  log_lik = TRUE)
 
 
 #posterior
@@ -208,6 +210,31 @@ print(shrink2)
 
 
 
+#partial pool with NB distribution
+m3a<- ulam(
+  alist(
+    count ~ dgampois( lambda , exp(log_scale) ),
+    log(lambda) <- sp[species_ind] + b_for[species_ind]*pforest_scale,
+    
+    c(sp,b_for)[species_ind] ~ multi_normal( c(sp_bar,b_for_bar) , Rho , sigma_sp ),
+    sp_bar ~ dnorm( 0 , 1.5 ),
+    b_for_bar ~ dnorm( 0 , 1 ),
+    sigma_sp ~ dexp( 1 ),
+    log_scale ~ dnorm(0,10),
+    Rho ~ lkj_corr(2)
+  ), data=birds_sub , chains=4, cores = 4,
+  cmdstan = TRUE,
+  log_lik = TRUE)
+
+sums <- precis(m3a,depth = 3)
+
+PSIS(m1a)
+PSIS(m2a)
+PSIS(m3a)
+
+
+
+
 
 
 
@@ -224,10 +251,10 @@ print(shrink2)
 birds_sub1 <- birds %>% 
   mutate(route_ind = as.integer(factor(RouteName)),
          guild_ind = as.integer(factor(bird_guild)),
-         foot_scale = scale(human_footprint),
-         change_foot_scale = scale(change_human_footprint),
-         pforest_scale = scale(proportion_forest),
-         year_scale = scale(year)) %>% 
+         foot_scale = as.numeric(scale(human_footprint)),
+         change_foot_scale = as.numeric(scale(change_human_footprint)),
+         pforest_scale = as.numeric(scale(proportion_forest)),
+         year_scale = as.numeric(scale(year))) %>% 
   inner_join(sp_indicators,
              by = c("english")) %>% 
   select(count,species_ind,pforest_scale,foot_scale) # this removes all unecessary columns to keep ulam() happy
@@ -272,9 +299,35 @@ m2<- ulam(
 precis(m1,depth = 2)
 precis(m2,depth = 2)
 
+
+
+
+
+
+
+# partial pooling with covariance -----------------------------------------
+
+
+
+#partial pool with NB distribution
+m3<- ulam(
+  alist(
+    count ~ dgampois( lambda , exp(log_scale) ),
+    log(lambda) <- sp[species_ind] + b_for[species_ind]*pforest_scale,
+    
+    c(sp,b_for)[species_ind] ~ multi_normal( c(sp_bar,b_for_bar) , Rho , sigma_sp ),
+    sp_bar ~ dnorm( 0 , 1.5 ),
+    b_for_bar ~ dnorm( 0 , 1 ),
+    sigma_sp ~ dexp( 1 ),
+    log_scale ~ dnorm(0,10),
+    Rho ~ lkj_corr(2)
+  ), data=birds_sub , chains=4, cores = 4,
+  cmdstan = TRUE)
+
+sums <- precis(m1,depth = 3)
+
 PSIS(m1)
 PSIS(m2)
-
-
+PSIS(m3)
 
 

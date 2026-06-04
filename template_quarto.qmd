@@ -1,0 +1,86 @@
+---
+title: "Daily Estimated Totals for an open dataset"
+format: pdf
+editor: visual
+---
+
+Exploring the Haldimand Banding Station daily totals. If you have not installed the [naturecounts R package](https://learn.birdscanada.org/additional-resources/naturecounts/accessdata/getting-started-with-r-package/), remove the comment character and run the `install.packages` line of code below.
+
+```{r setup, warning=FALSE,message=FALSE}
+library(tidyverse)
+# install.packages("naturecounts", repos = c(birdscanada = 'https://birdscanada.r-universe.dev', CRAN = 'https://cloud.r-project.org'))
+library(naturecounts)
+library(patchwork)
+library(kableExtra)
+
+```
+
+## Banding Station Daily Totals
+
+Banding stations also conduct standardized counts during their migration monitoring banding efforts. These **Daily Estimated Totals** are an effort to [estimate the total number of birds](https://www.birdscanada.org/wp-content/uploads/2025/07/CMMN-Protocol-Guidelines-v2.pdf) of each species present at the banding station on a given day of the migration monitoring season. I found one banding station that has their daily totals posted as open data in NatureCounts. The [Haldimand Bird Observatory](https://www.haldimandbirdobservatory.com/).
+
+## Reading in the data
+
+According to the readme file included in the download, the file is in a csv format, but it's not, it's tab delimited (hence `read_tsv()`). It appears to have data for the total estimated number of birds of each species and each day of monitoring from 2000-2020.
+
+```{r read data, warning=FALSE, message=FALSE, echo=TRUE, fig.width=7, fig.height=8, fig.cap="Number of days with Chipping Sparrow counts in the species daily totals (top plot), and the first (blue) and last day (red) of the year with Chipping Sparrow observations (lower plot). Both plots suggest that the effort at the station may not have been constant in the first few years. "}
+
+dt <- read_tsv("data/cmmn-band-lpbo_naturecounts_data.txt") ## the readme file with the data download suggested this was a csv file, 
+
+species <- "Tree Swallow"
+
+species_latin <- naturecounts::search_species(species) |> 
+  filter(english_name == species) |> 
+  select(scientific_name) |> 
+  unlist() |> 
+  unname()
+
+dt_sel <- dt |> 
+  filter(ScientificName == species_latin,
+         MonthCollected %in% c(3:6))#spring migration
+
+
+
+sp_obs <- dt_sel |> 
+  group_by(YearCollected,JulianDay) |> 
+  summarise(first_day = min(JulianDay),
+            last_day = max(JulianDay),
+            number_of_days = n(),
+            mean_count = mean(ObservationCount))
+
+grph <- ggplot()+
+  geom_point(data = dt_sel,
+             aes(x = ObservationCount3,
+                 y = ObservationCount4))+
+  xlab("Census Count")+
+  ylab("Number Banded")
+
+
+grph2 <- ggplot()+
+  geom_point(data = dt_sel,
+             aes(x = YearCollected,
+                 y = ObservationCount3))+
+  ylab("Census Count")+
+  xlab("Year")
+
+
+
+print(grph/grph2)
+
+```
+
+I also have a data request in for the Long-point banding station, but these data may provide a way to get started thinking about the data format and ways of graphing, exploring, and modeling this kind of migration monitoring station data.
+
+In addition, I notice that there are multiple observation columns in this dataset.
+
+```{r table, tab.cap="Example of the different observation columns in the dataset"}
+
+example_counts <- dt_sel |> 
+  select(ObservationCount,ObservationDescriptor,
+         ObservationCount3,ObservationDescriptor3,
+         ObservationCount4, ObservationDescriptor4) |> 
+  slice_head(n = 3)
+
+kableExtra::kable(example_counts) |> 
+kable_styling(font_size = 7)
+```
