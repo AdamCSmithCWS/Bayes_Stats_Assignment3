@@ -7,10 +7,10 @@ library(shinystan)
 ## first must summarise the dataset so that it has one row for every day
 ## and columns for number of banded TRES, year, day_season (1 through last day of longest season)
 
-dt <- read_tsv("data/cmmn-band-lpbo_naturecounts_data.txt") ## the readme file with the data download suggested this was a csv file, 
-days_monitored <- read_tsv("data/cmmn-det-lpbo_naturecounts_data.txt") ## the readme file with the data download suggested this was a csv file, 
+dt <- read_tsv("data/cmmn-det-lpbo_naturecounts_data.txt") ## the readme file with the data download suggested this was a csv file, 
+#days_monitored <- read_tsv("data/cmmn-det-lpbo_naturecounts_data.txt") ## the readme file with the data download suggested this was a csv file, 
 
-dt <- days_monitored
+#dt <- days_monitored
 species <- "Tree Swallow"
 
 species_latin <- naturecounts::search_species(species) |> 
@@ -53,8 +53,8 @@ sp_obs <- dt_sel |>
   mutate(year = (YearCollected-first_year)+1, # years as 1:most recent year
          doy = JulianDay) |> 
   group_by(year,doy) |> 
-  summarise(bands = sum(ObservationCount3)) # census count
-
+  summarise(bands = sum(ObservationCount3)) |> # census count
+  ungroup()
 
 sp_obs <- sp_obs |> 
   full_join(dt_days_with_banding,
@@ -75,12 +75,31 @@ n_day_season = max(sp_obs$day_season)
 ### fake climate data
 fake_nao <- rnorm(n_years)
 
+
+## simulated data
+sd_season <- 1#~ exponential(5);// prior for the standard deviaiton using the exponential distribution
+beta_climate <- -0.5 #~ normal(0,1);
+alpha <- 3 #~ student_t(3,4,1);
+season <- rnorm(max(sp_obs$day_season))# ~ normal(0,1);
+sdnoise <- 0.5 #~ normal(0,1);
+ sim_func <- function(day_season,year){
+   count <- vector(length = length(day_season))
+   for(i in 1:length(day_season)){
+     e <- exp(alpha + season[day_season[i]]+ beta_climate*fake_nao[year[i]])
+     count[i] <- rnbinom(1,mu = e,size = 1/sqrt(sdnoise))
+   }
+   return(count)
+ }
+sim_count <- sp_obs |> 
+  mutate(count_sim = sim_func(day_season,year))
+
+
 ### need to fill in a data list with these names objects
 stan_data <- list(n_days = n_days,
                   n_years = n_years,
                   n_day_season = n_day_season,
-                  use_likelihood = 0, # 0 = prior prediction, set to 1 if fitting model
-                  bands = sp_obs$bands,
+                  use_likelihood = 1, # 0 = prior prediction, set to 1 if fitting model
+                  bands = sim_count$count_sim,
                   year = sp_obs$year,
                   day_season = sp_obs$day_season,
                   climate = fake_nao)
@@ -91,10 +110,44 @@ stan_fit <- mod1$sample(data = stan_data,
                         parallel_chains = 4)
 
 
+
+
 stan_summary <- stan_fit$summary()
+
+
+## comparing true with fitted values
+
+to_plot <- stan_summary |> 
+  filter(variable %in% c("sd_season",
+                         "beta_climate",
+                         "alpha",
+                         "sdnoise"))
+
+truth <- data.frame(variable = c("sd_season",
+                                 "beta_climate",
+                                 "alpha",
+                                 "sdnoise"),
+                    mean = c(sd_season,
+                             beta_climate,
+                             alpha,
+                             sdnoise))
+
+
+comparison_plot <- ggplot(data = to_plot,
+                          aes(x = variable,
+                              y = mean))+
+  geom_pointrange(aes(ymin = q5,
+                      ymax = q95))+
+  geom_point(data = truth, colour = "red")
+
+comparison_plot
+
 
 # launch_shinystan(stan_fit)
 
+# library(shinystan)
+# 
+# launch_shinystan(stan_fit)
 
 key_params <- stan_summary |> 
   filter(variable %in% c("phi","sd_season","alpha","beta_climate",
@@ -109,4 +162,27 @@ hist(mean_predicted_counts$q95)
 
 hist(stan_data$bands)
 
+
+
+
+# posterior predictive checks ---------------------------------------------
+
+
+library(bayesplot)
+library(posterior)
+
+pred <- stan_fit$draws(variable = "bands_sim",format = "draws_matrix")
+
+
+obs <- sp_obs$bands
+
+
+color_scheme_set("brightblue")
+ppc_dens_overlay(obs, pred[1:50, ])
+
+prop_zero <- function(x) mean(x == 0)
+u95 <- function(x) quantile(x,p = 0.95)
+ppc_stat(obs, pred, stat = "u95")
+
+u95(obs)
 
