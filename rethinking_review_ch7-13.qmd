@@ -1,0 +1,1213 @@
+---
+title: "Statistical Rethinking: Review of Chapters 7–11 & 13"
+subtitle: "Prediction, Interactions, MCMC, GLMs and Multilevel Models"
+format:
+  revealjs:
+    theme: simple
+    width: 1280
+    height: 720
+    margin: 0.06
+    smaller: true
+    code-overflow: wrap
+    slide-number: true
+    chalkboard: true
+    preview-links: auto
+    transition: fade
+    code-line-numbers: false
+    fig-align: center
+    include-in-header:
+      text: |
+        <style>
+          .reveal h2 { color: #1f4e79; }
+          .reveal .chapter { font-size: 0.55em; text-transform: uppercase;
+                             letter-spacing: 0.12em; color: #8a8a8a; }
+          .reveal .takeaway { border-left: 6px solid #c0504d; padding: 0.3em 0.8em;
+                              background: #f7f0ef; margin-top: 0.6em; font-size: 0.85em; }
+          .reveal .small { font-size: 0.7em; }
+          .reveal table { font-size: 0.7em; }
+          .reveal pre code { font-size: 0.85em; line-height: 1.25; }
+        </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+knitr:
+  opts_chunk:
+    fig.width: 6
+    fig.height: 4
+    dev: "png"
+    dpi: 150
+---
+
+## The Bayesian workflow, extended through Chapters 7 – 13
+::: {.chapter}
+Steps in a (less) simple workflow
+:::
+
+1.  **Define a causal question** and draw **DAGs**; what goes in the model and why *(Ch 5, 6, 11)*
+2.  Choose an **outcome distribution** and a **link function**: a **generalized linear model** *(Ch 10, 11)*
+3.  Consider **interactions** *(Ch 8)*, and **varying effects** for clustered data *(Ch 13)*
+4.  **Prior predictive simulation** on the *outcome* scale: priors on the link scale do strange things *(Ch 11, 13)*
+5.  **Fit** with MCMC (`ulam`, Stan, `brms`) and **check convergence** before trusting anything *(Ch 9, 13)*
+6.  **Sample** from the posterior: predictions and contrasts on the outcome scale *(Ch 8, 11, 13)*
+7.  **Compare models** using expected predictive accuracy (PSIS, WAIC), which is *not* the same as causal correctness *(Ch 7)*
+
+
+::: {.takeaway}
+**The models get bigger, but the logic does not change**: generate, simulate, fit, check, and ask the posterior specific questions. The DAG still tells you *what* to put in; Chapters 7–13 help with *how*.
+:::
+
+::: {.notes}
+Link back to the first review: same workflow, more machinery. Chapter 12 (mixtures, ordered categories) skipped.
+:::
+
+```{r}
+#| label: setup
+#| echo: false
+library(rethinking)
+library(ggplot2)
+library(dagitty)
+library(ggdag)
+
+# Text-only nodes (like shape=plaintext), arrows stop short of the labels
+draw_dag <- function(d) {
+  tidy_dagitty(d) |>
+    ggplot(aes(x = x, y = y, xend = xend, yend = yend)) +
+    geom_dag_edges(edge_width = 0.8) +
+    geom_dag_text(colour = "black", size = 9) +
+    scale_x_continuous(expand = expansion(add = 0.4)) +
+    scale_y_continuous(expand = expansion(add = 0.4)) +
+    coord_cartesian(clip = "off") +
+    theme_dag()
+}
+```
+
+# Chapter 7 · Ulysses' Compass {background-color="#1f4e79"}
+
+## Overfitting and underfitting: the two monsters
+
+::: {.chapter}
+Chapter 7 - Navigating between Scylla and Charybdis
+:::
+
+```{r}
+#| label: brains
+#| echo: false
+#| fig-width: 11
+#| fig-height: 3.4
+sppnames   <- c("afarensis", "africanus", "habilis", "boisei",
+                "rudolfensis", "ergaster", "sapiens")
+brainvolcc <- c(438, 452, 612, 521, 752, 871, 1350)
+masskg     <- c(37.0, 35.5, 34.5, 41.5, 55.5, 61.0, 53.5)
+d_brain <- data.frame(species = sppnames, brain = brainvolcc, mass = masskg)
+
+xs <- seq(33, 63, length.out = 200)
+par(mfrow = c(1, 3), mar = c(4, 4, 2.5, 1))
+for (k in c(1, 3, 6)) {
+  fit <- lm(brain ~ poly(mass, k), data = d_brain)
+  r2  <- 1 - sum(resid(fit)^2) / sum((d_brain$brain - mean(d_brain$brain))^2)
+  plot(d_brain$mass, d_brain$brain, pch = 16, col = rangi2,
+       xlim = c(33, 63), ylim = c(0, 1600),
+       xlab = "body mass (kg)", ylab = "brain volume (cc)",
+       main = paste0("degree ", k, ":  R² = ", round(r2, 2)))
+  lines(xs, predict(fit, newdata = data.frame(mass = xs)), lwd = 2)
+  abline(h = 0, lty = 2, col = "grey40")
+}
+```
+
+- Seven hominin species: adding polynomial terms *always* improves fit to the sample (R² → 1)
+- The degree-6 curve passes through every point and predicts **negative brains** between them: it has learned the noise
+- **Underfitting** learns too little from the sample; **overfitting** learns too much. Both predict new data badly
+
+::: {.notes}
+R² is a measure of retrodiction, not prediction. The book's point: the most complex model is a
+perfect description of this sample and a terrible model of hominins. Can also ask: how much does each
+curve change if you drop one species? (Overfit models are very sensitive to single points.)
+:::
+
+## Information theory: scoring predictions
+
+::: {.chapter}
+Chapter 7 - Entropy, divergence and deviance
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+**Information entropy**: the uncertainty in a probability distribution
+$$
+H(p) = -\sum_i p_i \log p_i
+$$
+
+**Kullback–Leibler divergence**: the extra uncertainty from using model $q$ to describe the truth $p$
+$$
+D_{KL}(p, q) = \sum_i p_i \left(\log p_i - \log q_i\right)
+$$
+
+**Log pointwise predictive density** (what we can actually compute), averaged over the posterior:
+$$
+\text{lppd}(y, \Theta) = \sum_i \log \frac{1}{S}\sum_s p(y_i \mid \Theta_s)
+$$
+:::
+
+::: {.column width="45%"}
+- We never know $p$, but when *comparing* models the $p$ (truth) terms cancel: we only need each model's **lppd**
+- **Deviance** $= -2 \times \text{lppd}$ (smaller is better)
+- In-sample deviance always improves with more parameters; **out-of-sample** deviance does not
+- Bayesian log score generates a **posterior of lppd**, not only a point estimate
+:::
+::::
+
+::: {.takeaway}
+We want to know how well the model will predict *new* data from the same process. The sample alone cannot tell us that directly.
+:::
+
+## Three ways to fight overfitting
+
+::: {.chapter}
+Chapter 7 - Regularization, cross-validation and information criteria
+:::
+
+| Tool | Concept | In practice |
+|---|---|---|
+| **Regularizing priors** | Skeptical priors (e.g., $\beta \sim \text{Normal}(0, 0.5)$ on standardized data) slow the model's learning from the sample | Reduce overfitting *during* fitting |
+| **Cross-validation** | Leave out one observation at a time; PSIS-LOO approximates leave-one-out CV without refitting | `PSIS()`; gives a Pareto $k$ diagnostic for every point |
+| **Information criteria (WAIC)** | lppd minus a **penalty** (the variance of the log-likelihood across samples ≈ effective number of parameters) | `WAIC()`; `compare()` |
+
+- PSIS and WAIC usually agree closely; both estimate **out-of-sample deviance**
+- They come with **standard errors**: look at the uncertainty of difference, not just the model ranking
+- Pareto $k > 0.5$ (and especially $> 0.7$) flags **highly influential points** (often indicate problems with the model)
+- Consider cross validation (k-fold etc.) with complex data (**Overthinking it slide**)
+
+::: {.notes}
+Regularization is something we do to the model; CV and IC are ways to estimate how it will
+do on new data. AIC is the old flat-prior special case; WAIC makes no assumption about the
+shape of the posterior.
+:::
+
+## Model comparison ≠ causal inference
+
+::: {.chapter}
+Chapter 7 - Revisiting the fungus experiment (post-treatment bias, Ch 6)
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+```{r}
+#| label: plants
+#| echo: false
+set.seed(71)
+N <- 100
+h0 <- rnorm(N, 10, 2)
+treatment <- rep(0:1, each = N / 2)
+fungus <- rbinom(N, size = 1, prob = 0.5 - treatment * 0.4)
+h1 <- h0 + rnorm(N, 5 - 3 * fungus)
+d_plant <- data.frame(h0 = h0, h1 = h1, treatment = treatment, fungus = fungus)
+
+m6.7 <- quap(alist(
+  h1 ~ dnorm(mu, sigma), mu <- h0 * p,
+  p <- a + bt * treatment + bf * fungus,
+  a ~ dlnorm(0, 0.2), bt ~ dnorm(0, 0.5), bf ~ dnorm(0, 0.5),
+  sigma ~ dexp(1)), data = d_plant)
+
+m6.8 <- quap(alist(
+  h1 ~ dnorm(mu, sigma), mu <- h0 * p,
+  p <- a + bt * treatment,
+  a ~ dlnorm(0, 0.2), bt ~ dnorm(0, 0.5),
+  sigma ~ dexp(1)), data = d_plant)
+```
+- `m6.7`: treatment **+ fungus** · `m6.8`: treatment only
+
+```{r}
+#| label: plants-compare
+set.seed(11)
+plot(compare(m6.7, m6.8, func = WAIC))
+```
+
+:::
+
+::: {.column width="45%"}
+- WAIC strongly prefers `m6.7`, the model with the **post-treatment variable**
+- Fungus is a great **predictor** of growth, so `m6.7` predicts best
+- But `m6.7` gives the wrong answer to the **causal** question (treatment appears to do nothing)
+- `m6.8` answers the causal question correctly, and predicts worse
+
+```{r}
+#| label: plant-dag
+#| echo: false
+#| fig-height: 1.3
+#| fig-width: 3.5
+dagify(H1 ~ H0 + F, F ~ T,
+       coords = list(x = c(H0 = 0, H1 = 1, F = 2, T = 3),
+                     y = c(H0 = 0, H1 = 0, F = 0, T = 0))) |>
+  draw_dag()
+```
+:::
+::::
+
+::: {.takeaway}
+PSIS and WAIC measure **expected predictive accuracy**. They cannot tell you which model has the right causal structure; only the DAG can.
+:::
+
+## Outliers and robust regression
+
+::: {.chapter}
+Chapter 7 - Influential points and thicker tails
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+- Waffle-divorce model (Ch 5): **Idaho** and **Maine** have high Pareto $k$ values; they are very surprising to a Gaussian model
+- Dropping outliers is the wrong solution: they are data. Instead, change the model to **expect** occasional extreme values
+- **Student-t** likelihood: thicker tails, so single observations pull less on the posterior
+
+$$
+\begin{aligned}
+D_i &\sim \text{Student-t}(\nu = 2, \mu_i, \sigma) \\
+\mu_i &= \alpha + \beta_A A_i + \beta_M M_i
+\end{aligned}
+$$
+:::
+
+::: {.column width="45%"}
+```{r}
+#| label: student-t
+#| echo: false
+#| fig-width: 4.5
+#| fig-height: 3.4
+curve(dnorm(x, 0, 1), -6, 6, lwd = 2,
+      xlab = "standardized residual", ylab = "density")
+curve(dstudent(x, nu = 2, mu = 0, sigma = 1), add = TRUE,
+      lwd = 2, lty = 2, col = "firebrick")
+legend("topright", bty = "n", lwd = 2, lty = c(1, 2),
+       col = c("black", "firebrick"),
+       legend = c("Normal", "Student-t (ν = 2)"))
+```
+- With the Student-t, $\beta_A$ becomes *more* negative: Idaho was pulling it toward zero
+:::
+::::
+
+::: {.notes}
+Biology hook: many biological processes are mixtures of slightly different processes (different
+populations, years, observers), so thick tails are often more honest than Gaussian tails.
+:::
+
+# Chapter 8 · Conditional Manatees {background-color="#1f4e79"}
+
+## Interactions: effects that depend on other variables
+
+::: {.chapter}
+Chapter 8 - Terrain ruggedness and GDP, inside and outside Africa
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: rugged
+data(rugged)
+d <- rugged
+d$log_gdp <- log(d$rgdppc_2000)
+dd <- d[complete.cases(d$rgdppc_2000), ]
+dd$log_gdp_std <- dd$log_gdp / mean(dd$log_gdp)
+dd$rugged_std  <- dd$rugged / max(dd$rugged)
+dd$cid <- ifelse(dd$cont_africa == 1, 1, 2)
+
+m8.3 <- quap(alist(
+  log_gdp_std ~ dnorm(mu, sigma),
+  mu <- a[cid] + b[cid] * (rugged_std - 0.215),
+  a[cid] ~ dnorm(1, 0.1),
+  b[cid] ~ dnorm(0, 0.3),
+  sigma ~ dexp(1)), data = dd)
+```
+- Index variables give **each continent its own slope** (and its own prior), with no baseline category
+:::
+
+::: {.column width="55%"}
+```{r}
+#| label: rugged-plot
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 3.2
+rugged_seq <- seq(-0.1, 1.1, length.out = 30)
+par(mfrow = c(1, 2), mar = c(4, 4, 2.5, 1))
+for (k in 1:2) {
+  idx <- dd$cid == k
+  plot(dd$rugged_std[idx], dd$log_gdp_std[idx], pch = 16,
+       col = if (k == 1) rangi2 else "grey50",
+       xlab = "ruggedness (std)", ylab = "log GDP (prop. of mean)",
+       xlim = c(0, 1), ylim = c(0.7, 1.3),
+       main = if (k == 1) "African nations" else "Non-African nations")
+  mu <- link(m8.3, data = data.frame(cid = k, rugged_std = rugged_seq))
+  shade(apply(mu, 2, PI, prob = 0.97), rugged_seq,
+        col = col.alpha(if (k == 1) rangi2 else "black", 0.3))
+  lines(rugged_seq, apply(mu, 2, mean), lwd = 2)
+}
+```
+- The association **reverses**: ruggedness ~ higher GDP in Africa, lower GDP elsewhere
+- Splitting the data into two regressions would not let us compare the slopes or share $\sigma$
+:::
+::::
+
+::: {.notes}
+The 0.215 is the mean of rugged_std, so a[cid] is the expected log GDP at average ruggedness.
+Interactions are symmetric: "the effect of ruggedness depends on continent" is the same model
+as "the effect of continent depends on ruggedness". Compute the contrast in mu across continents
+along the ruggedness axis to show the second reading.
+:::
+
+## Continuous interactions: tulips and triptych plots
+
+::: {.chapter}
+Chapter 8 - Water, shade and blooms
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: tulips
+data(tulips)
+d <- tulips
+d$blooms_std <- d$blooms / max(d$blooms)
+d$water_cent <- d$water - mean(d$water)
+d$shade_cent <- d$shade - mean(d$shade)
+
+m8.5 <- quap(alist(
+  blooms_std ~ dnorm(mu, sigma),
+  mu <- a + bw * water_cent + bs * shade_cent +
+        bws * water_cent * shade_cent,
+  a ~ dnorm(0.5, 0.25),
+  bw ~ dnorm(0, 0.25),
+  bs ~ dnorm(0, 0.25),
+  bws ~ dnorm(0, 0.25),
+  sigma ~ dexp(1)), data = d)
+```
+:::
+
+::: {.column width="55%"}
+```{r}
+#| label: triptych
+#| echo: false
+#| fig-width: 7
+#| fig-height: 2.6
+par(mfrow = c(1, 3), mar = c(4, 4, 2.5, 0.5))
+for (s in -1:1) {
+  idx <- which(d$shade_cent == s)
+  plot(d$water_cent[idx], d$blooms_std[idx], pch = 16, col = rangi2,
+       xlim = c(-1, 1), ylim = c(0, 1),
+       xlab = "water", ylab = "blooms", main = paste("shade =", s))
+  mu <- link(m8.5, data = data.frame(shade_cent = s, water_cent = -1:1))
+  for (i in 1:20) lines(-1:1, mu[i, ], col = col.alpha("black", 0.3))
+}
+```
+- Water matters most when there is **little shade**: the slope for water changes with shade
+- One **triptych** panel per value of the second variable makes interactions visible; coefficient tables do not
+:::
+::::
+
+::: {.takeaway}
+Ch 8 workflow: interactions parameters are hard to interpret. Use prior simulation to ensure priors on the interaction terms are meaningful, and **plot posterior predictions** across combinations of the interacting variables. 
+:::
+
+# Chapter 9 · Markov Chain Monte Carlo {background-color="#1f4e79"}
+
+## Good King Markov and his island kingdom
+
+::: {.chapter}
+Chapter 9 - The Metropolis algorithm
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: king-markov
+set.seed(9)
+num_weeks <- 1e5
+positions <- rep(0, num_weeks)
+current <- 10
+for (i in 1:num_weeks) {
+  positions[i] <- current
+  # flip a coin to propose a neighbour
+  proposal <- current + sample(c(-1, 1), size = 1)
+  if (proposal < 1)  proposal <- 10   # ring of islands
+  if (proposal > 10) proposal <- 1
+  # move with prob = pop(proposal) / pop(current)
+  prob_move <- proposal / current
+  current <- ifelse(runif(1) < prob_move, proposal, current)
+}
+```
+:::
+
+::: {.column width="55%"}
+```{r}
+#| label: king-markov-plot
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 3
+par(mfrow = c(1, 2), mar = c(4, 4, 2.5, 1))
+plot(1:100, positions[1:100], pch = 16, col = rangi2,
+     xlab = "week", ylab = "island", main = "first 100 weeks")
+barplot(table(positions) / num_weeks, border = NA, col = "grey70",
+        xlab = "island (population and island number)",
+        ylab = "proportion of weeks", main = "long run")
+```
+- Each step uses only **relative** population (relative posterior density): no need for the normalizing constant
+- In the long run, time on each island ∝ its population: the **samples follow the posterior**
+:::
+::::
+
+::: {.notes}
+Island number = population size. The king visits island 10 about 10 times as often as island 1.
+This is exactly what we need for posteriors with many parameters, where grid approximation explodes
+and quap's Gaussian assumption can fail (e.g., multilevel models).
+:::
+
+## Three engines of MCMC
+
+::: {.chapter}
+Chapter 9 - Metropolis, Gibbs and Hamiltonian Monte Carlo
+:::
+
+| Engine | Concept | Limitations |
+|---|---|---|
+| **Metropolis(-Hastings)** | Random proposals; accept or reject based on the ratio of posterior densities | Very inefficient with many (correlated) parameters |
+| **Gibbs sampling** | Smarter proposals using conjugate prior–likelihood pairs (BUGS, JAGS, `nimble`) | Restricted to conjugate priors; gets stuck in correlated, high-dimensional posteriors |
+| **Hamiltonian Monte Carlo** (Stan, `ulam`, `brms`, `nimble`) | Simulates a frictionless particle gliding over the (negative log) posterior surface, using its **gradient** | Slower per sample, but far more effective samples; **tells you when it fails** |
+
+- In high dimensions, most posterior probability lies far from the mode: random proposals almost always miss it
+- HMC tuning (step size, number of leapfrog steps) is automatic in Stan: **warmup** is for tuning, not burn-in
+
+::: {.takeaway}
+The model is still the same; only the *engine* that draws posterior samples has changed (compare to the Ch 2 table).
+:::
+
+## Fitting with `ulam`
+
+::: {.chapter}
+Chapter 9 - The rugged-terrain model with HMC
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+#| label: m9.1
+#| cache: false
+#| results: hide
+dat_slim <- list(
+  log_gdp_std = dd$log_gdp_std,
+  rugged_std  = dd$rugged_std,
+  cid         = as.integer(dd$cid))
+
+m9.1 <- ulam(alist(
+  log_gdp_std ~ dnorm(mu, sigma),
+  mu <- a[cid] + b[cid] * (rugged_std - 0.215),
+  a[cid] ~ dnorm(1, 0.1),
+  b[cid] ~ dnorm(0, 0.3),
+  sigma ~ dexp(1)),
+  data = dat_slim, chains = 4, cores = 4)
+```
+- Same model formula as `quap`; `ulam` translates it to Stan code (`stancode(m9.1)`)
+- Pre-process variables into a **clean list**: Stan will throw an error with `NA`s or extra data.
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: m9.1-precis
+precis(m9.1, depth = 2)
+```
+
+- **effective sample size** `n_eff` or `ess_bulk` (`brms`): the number of independent samples the chain is worth; can exceed the actual number for HMC
+- `Rhat`: convergence across chains; should approach **1.00**
+:::
+::::
+
+## Diagnosing a sick chain
+
+::: {.chapter}
+Chapter 9 - Trace plots, n_eff, Rhat, and the folk theorem
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+**Two observations, flat priors**
+
+```{r}
+#| label: wild-chain
+#| cache: false
+#| results: hide
+y <- c(-1, 1)
+m9.2 <- ulam(alist(y ~ dnorm(mu, sigma), mu <- alpha,
+  alpha ~ dnorm(0, 1000), sigma ~ dexp(0.0001)),
+  data = list(y = y), chains = 3)
+```
+```{r}
+#| label: wild-chain-plot
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 2.2
+traceplot(m9.2, n_cols = 2)
+```
+:::
+
+::: {.column width="50%"}
+**Same data, weakly informative priors**
+
+```{r}
+#| label: tamed-chain
+#| cache: false
+#| results: hide
+m9.3 <- ulam(alist(y ~ dnorm(mu, sigma),  mu <- alpha,
+  alpha ~ dnorm(1, 10), sigma ~ dexp(1)),
+  data = list(y = y), chains = 3)
+```
+```{r}
+#| label: tamed-chain-plot
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 2.2
+traceplot(m9.3, n_cols = 2)
+```
+:::
+::::
+
+- Healthy chains are **stationary** and **well-mixing**. Check `n_eff`, `Rhat`, **divergent transitions**, trace and trank plots (`trankplot()`)
+
+::: {.takeaway}
+**The folk theorem of statistical computing**: computational problems suggest model problems. 
+:::
+
+::: {.notes}
+The flat-prior chain wanders to huge values and has divergent transitions; precis(m9.2) shows tiny n_eff and large Rhat. 
+:::
+
+# Chapter 10 · Big Entropy and the Generalized Linear Model {background-color="#1f4e79"}
+
+## Maximum entropy: the most conservative distribution
+
+::: {.chapter}
+Chapter 10 - Counting ways again
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+
+- Distribute 10 pebbles among 5 buckets. Flatter distributions can be produced in **more ways**
+- Entropy measures **number of ways** a distribution can arise.
+- **Maximum entropy**: the distribution that can happen the most ways, given what we know (constraints)
+
+:::
+
+::: {.column width="50%"}
+![](extra/fig10_1.jpg){width=350 height=350}
+:::
+::::
+
+## Maximum entropy distributions and GLMs
+
+::: {.chapter}
+Chapter 10 - Choosing the likelihood, then the link
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+| Constraints (what we know) | MaxEnt distribution |
+|---|---|
+| Continuous, finite variance | **Gaussian** |
+| Two outcomes, constant expected value | **Binomial** |
+| Counts, low probability, many trials | **Poisson** |
+| Continuous positive, constant mean | **Exponential** |
+| Continuous positive, constant mean(x) & mean(log(x)) | **Gamma** |
+
+$$
+\begin{aligned}
+y_i &\sim \text{Binomial}(n, p_i) \\
+\text{logit}(p_i) &= \alpha + \beta x_i
+\end{aligned}
+$$
+- The **link function** maps the unbounded linear model onto the parameter's scale (0–1, or > 0)
+
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: links
+#| echo: false
+#| fig-width: 4.5
+#| fig-height: 2
+par(mfrow = c(1, 2), mar = c(4, 4, 2.5, 1))
+curve(inv_logit(x), -6, 6, lwd = 2, ylim = c(0, 1),
+      xlab = "linear model (log-odds)", ylab = "probability",
+      main = "inverse logit")
+abline(h = c(0, 1), lty = 2, col = "grey40")
+curve(exp(x), -2, 3, lwd = 2,
+      xlab = "linear model (log)", ylab = "expected count",
+      main = "exp (log)")
+abline(h = 0, lty = 2, col = "grey40")
+```
+
+- Predictors now **interact** on the outcome scale: effect of $x$ depends on where you are on the curve
+:::
+::::
+
+::: {.takeaway}
+Always interpret predictions on the **outcome scale**. Parameters are on the **link scale**. 
+:::
+
+::: {.notes}
+Gaussian regression is the special case with an identity link. Also flag that information criteria can
+only compare models with the same likelihood (same outcome data), and the binomial aggregated vs
+disaggregated issue in Ch 11.
+:::
+
+# Chapter 11 · God Spiked the Integers {background-color="#1f4e79"}
+
+## Priors on the logit scale behave strangely
+
+::: {.chapter}
+Chapter 11 - Prior predictive simulation for logistic regression
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: logit-prior
+#| echo: false
+#| fig-width: 4.8
+#| fig-height: 3.4
+set.seed(1999)
+a_flat <- inv_logit(rnorm(1e4, 0, 10))
+a_reg  <- inv_logit(rnorm(1e4, 0, 1.5))
+dens(a_flat, adj = 0.1, lwd = 2, col = "firebrick",
+     xlab = "prior probability of pulling left", ylim = c(0, 9))
+dens(a_reg, adj = 0.1, lwd = 2, add = TRUE)
+legend("top", bty = "n", lwd = 2, col = c("firebrick", "black"),
+       legend = c("α ~ Normal(0, 10)", "α ~ Normal(0, 1.5)"))
+```
+:::
+
+::: {.column width="55%"}
+- A "flat" prior on the log-odds is **not flat** on the probability scale: it says the event almost always or almost never happens
+- `Normal(0, 1.5)` is close to uniform on the probability scale
+- The same is true for slopes: wide priors on $\beta$ imply that treatments have enormous effects before seeing data
+
+$$
+\begin{aligned}
+L_i &\sim \text{Binomial}(1, p_i) \\
+\text{logit}(p_i) &= \alpha_{\text{ACTOR}[i]} + \beta_{\text{TREATMENT}[i]} \\
+\alpha_j &\sim \text{Normal}(0, 1.5) \\
+\beta_k &\sim \text{Normal}(0, 0.5)
+\end{aligned}
+$$
+:::
+::::
+
+::: {.notes}
+Chimpanzee prosociality experiment: do chimps pull the lever that also delivers food to a partner?
+Four treatments = prosocial option on left/right × partner absent/present.
+:::
+
+## Logistic regression: the chimpanzees
+
+::: {.chapter}
+Chapter 11 - Fitting with `ulam` and computing contrasts
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+#| label: m11.4
+#| cache: false
+#| results: hide
+data(chimpanzees)
+d_chimp <- chimpanzees
+d_chimp$treatment <- 1 + d_chimp$prosoc_left + 2 * d_chimp$condition
+# 1 = R/N, 2 = L/N, 3 = R/P, 4 = L/P (prosocial side / partner)
+dat_chimp <- list(
+  pulled_left = d_chimp$pulled_left,
+  actor       = d_chimp$actor,
+  treatment   = as.integer(d_chimp$treatment))
+
+m11.4 <- ulam(alist(
+  pulled_left ~ dbinom(1, p),
+  logit(p) <- a[actor] + b[treatment],
+  a[actor] ~ dnorm(0, 1.5),
+  b[treatment] ~ dnorm(0, 0.5)),
+  data = dat_chimp, chains = 4, cores = 4, log_lik = TRUE)
+```
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: m11.4-contrasts
+post <- extract.samples(m11.4)
+# partner present vs absent, prosocial on the same side
+diffs <- list(
+  db13 = post$b[, 1] - post$b[, 3],   # prosocial right
+  db24 = post$b[, 2] - post$b[, 4])   # prosocial left
+precis(diffs)
+```
+- Contrasts are near zero: little evidence that chimps choose the prosocial option *more* when a partner is present
+- **Actors (handedness) explain most of the variation**: one chimp always pulled left
+:::
+::::
+
+::: {.takeaway}
+**Relative** effects (log-odds, odds ratios: `exp(b)`) can be large while **absolute** effects (changes in probability) are tiny, and vice versa. Report effects on the outcome scale.
+:::
+
+## Aggregated binomial: graduate admissions at UC Berkeley
+
+::: {.chapter}
+Chapter 11 - The DAG decides the model, again
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: ucb
+data(UCBadmit)
+d <- UCBadmit
+dat_ucb <- list(
+  admit = d$admit, applications = d$applications,
+  gid = ifelse(d$applicant.gender == "male", 1, 2),
+  dept_id = rep(1:6, each = 2))
+
+m11.7 <- quap(alist(                      # total effect of G
+  admit ~ dbinom(applications, p),
+  logit(p) <- a[gid],
+  a[gid] ~ dnorm(0, 1.5)), data = dat_ucb)
+
+m11.8 <- quap(alist(                      # direct effect of G
+  admit ~ dbinom(applications, p),
+  logit(p) <- a[gid] + delta[dept_id],
+  a[gid] ~ dnorm(0, 1.5),
+  delta[dept_id] ~ dnorm(0, 1.5)), data = dat_ucb)
+
+p7 <- extract.samples(m11.7); p8 <- extract.samples(m11.8)
+precis(list(
+  total_m_f  = inv_logit(p7$a[, 1]) - inv_logit(p7$a[, 2]),
+  direct_m_f = p8$a[, 1] - p8$a[, 2]))   # log-odds
+```
+:::
+
+::: {.column width="55%"}
+```{r}
+#| label: ucb-dag
+#| echo: false
+#| fig-height: 1.2
+#| fig-width: 3
+dagify(D ~ G, A ~ G + D,
+       coords = list(x = c(G = 0, D = 1, A = 2),
+                     y = c(G = 0, D = 1, A = 0))) |>
+  draw_dag()
+```
+- **Total** effect: men admitted ~14 % more
+- **Direct** effect (within departments): essentially zero
+- Women applied more often to departments with low admission rates (a **pipe** through D)
+- A Simpson's paradox, resolved by asking which **causal question** you want answered
+:::
+::::
+
+::: {.notes}
+Also note: D could be confounded with A by unobserved applicant quality (U -> D, U -> A), which would make D a
+collider. Conditioning on department may then not give the direct effect. This is a nice place to revisit Ch 6.
+:::
+
+## Poisson regression: Oceanic tool kits
+
+::: {.chapter}
+Chapter 11 - Counts with unknown maximum, the log link
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+```{r}
+#| label: log-prior
+#| echo: false
+#| fig-width: 4.8
+#| fig-height: 3.2
+curve(dlnorm(x, 0, 10), from = 0, to = 100, n = 200, lwd = 2,
+      col = "firebrick", xlab = "mean number of tools (λ)",
+      ylab = "density", ylim = c(0, 0.08))
+curve(dlnorm(x, 3, 0.5), from = 0, to = 100, n = 200, lwd = 2, add = TRUE)
+legend("topright", bty = "n", lwd = 2, col = c("firebrick", "black"),
+       legend = c("α ~ Normal(0, 10)", "α ~ Normal(3, 0.5)"))
+```
+- With a log link, a wide prior on $\alpha$ piles prior mass at zero and puts a long tail at absurd counts
+:::
+
+::: {.column width="55%"}
+```{r}
+#| label: kline
+data(Kline)
+d <- Kline
+d$P <- as.numeric(scale(log(d$population)))
+d$cid <- ifelse(d$contact == "high", 2, 1)
+
+m11.10 <- quap(alist(
+  T ~ dpois(lambda),
+  log(lambda) <- a[cid] + b[cid] * P,
+  a[cid] ~ dnorm(3, 0.5),
+  b[cid] ~ dnorm(0, 0.2)),
+  data = list(T = d$total_tools, P = d$P, cid = d$cid))
+precis(m11.10, depth = 2)
+```
+- **Exposure / offsets**: if counts are recorded over different time periods, add $\log(\tau_i)$ to the linear model
+:::
+::::
+
+::: {.notes}
+The book also builds a "scientific" model of tool innovation and loss that predicts zero tools at zero
+population, an example of a generative, mechanistic alternative to the GLM. Hawaii has high Pareto k:
+another link back to Ch 7.
+:::
+
+## GLMs in `brms`
+
+::: {.chapter}
+Side quest: the same models with `brms` formula syntax
+:::
+
+| Model | `rethinking` likelihood | `brms` formula and family |
+|---|---|---|
+| Logistic (0/1) | `y ~ dbinom(1, p)`, `logit(p) <- ...` | `y ~ 1 + x`, `family = bernoulli` |
+| Aggregated binomial | `admit ~ dbinom(applications, p)` | `admit | trials(applications) ~ 1 + x`, `family = binomial` |
+| Poisson | `T ~ dpois(lambda)`, `log(lambda) <- ...` | `T ~ 1 + P`, `family = poisson` |
+| Poisson with exposure | `log(lambda) <- log(tau) + ...` | `y ~ 1 + x + offset(log(tau))`, `family = poisson` |
+| Index-variable slopes | `a[cid] + b[cid] * P` | `T ~ 0 + factor(cid) + factor(cid):P` |
+| Robust regression | `y ~ dstudent(2, mu, sigma)` | `family = student` (fix `nu` with a constant prior) |
+
+```r
+# the UCB direct-effect model in brms
+m11.8brms <- brm(data = UCBadmit, family = binomial,
+                 admit | trials(applications) ~ 0 + applicant.gender + dept,
+                 prior = prior(normal(0, 1.5), class = b),
+                 backend = "cmdstanr", seed = 11,
+                 sample_prior = "no") # change to "only" if generating prior predictions
+```
+
+::: {.notes}
+brms picks the canonical link by default (logit for binomial, log for Poisson). Priors are still on the link scale.
+:::
+
+# Chapter 13 · Models With Memory {background-color="#1f4e79"}
+
+## Clusters: complete, no and partial pooling
+
+::: {.chapter}
+Chapter 13 - Multilevel models remember what they learn about each cluster
+:::
+
+| Strategy | Model for tank intercepts | Consequence |
+|--|--|--|
+| **Complete pooling** | One $\alpha$ for all tanks | **Underfits**: ignores real variation among tanks |
+| **No pooling** | $\alpha_j \sim \text{Normal}(0, 1.5)$, each tank alone | **Overfits**: tanks learn nothing from each other; small tanks are noisy |
+| **Partial pooling** | $\alpha_j \sim \text{Normal}(\bar{\alpha}, \sigma)$, with priors on $\bar\alpha$ and $\sigma$ | Learns about the **population of tanks** and shares information among them by using the population information as an adaptive prior for each tank |
+
+$$
+\begin{aligned}
+S_i &\sim \text{Binomial}(N_i, p_i) \\
+\text{logit}(p_i) &= \alpha_{\text{TANK}[i]} \\
+\alpha_j &\sim \text{Normal}(\bar\alpha, \sigma) && \text{adaptive prior}\\
+\bar\alpha &\sim \text{Normal}(0, 1.5) && \text{hyperpriors} \\
+\sigma &\sim \text{Exponential}(1)
+\end{aligned}
+$$
+
+::: {.takeaway}
+A multilevel model learns the prior from the data. $\sigma$ decides **how much** pooling happens: small $\sigma$ → strong pooling.
+:::
+
+::: {.notes}
+Reed frog example: tadpole survival in 48 tanks of different densities (10, 25, 35 tadpoles).
+Analogy from the book: the café-visiting robot that remembers what it learned about waiting times at
+previous cafés.
+:::
+
+## Fitting the reed frog models
+
+::: {.chapter}
+Chapter 13 - No pooling vs partial pooling
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+#| label: m13.1-m13.2
+#| cache: false
+#| results: hide
+data(reedfrogs)
+d_frog <- reedfrogs
+d_frog$tank <- 1:nrow(d_frog)
+dat_frog <- list(S = d_frog$surv, N = d_frog$density,
+                 tank = d_frog$tank)
+
+m13.1 <- ulam(alist(                     # no pooling
+  S ~ dbinom(N, p),
+  logit(p) <- a[tank],
+  a[tank] ~ dnorm(0, 1.5)),
+  data = dat_frog, chains = 4, cores = 4, log_lik = TRUE)
+
+m13.2 <- ulam(alist(                     # partial pooling
+  S ~ dbinom(N, p),
+  logit(p) <- a[tank],
+  a[tank] ~ dnorm(a_bar, sigma),
+  a_bar ~ dnorm(0, 1.5),
+  sigma ~ dexp(1)),
+  data = dat_frog, chains = 4, cores = 4, log_lik = TRUE)
+```
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: frog-compare
+set.seed(13)
+compare(m13.1, m13.2)
+```
+
+- `m13.2` has **50** parameters ($48 + \bar\alpha + \sigma$) but only ~**21** effective parameters (`pWAIC`)
+- The adaptive prior **regularizes** each intercept toward the mean: fewer effective parameters, better expected predictions
+- Regularization strength is **learned from the data** ($\sigma$), not chosen by us
+:::
+::::
+
+## Shrinkage
+
+::: {.chapter}
+Chapter 13 - Partial pooling pulls estimates toward the mean
+:::
+
+```{r}
+#| label: shrinkage
+#| echo: false
+#| fig-width: 10
+#| fig-height: 3.8
+post <- extract.samples(m13.2)
+d_frog$propsurv.est <- logistic(apply(post$a, 2, mean))
+par(mar = c(4, 4, 1, 1))
+plot(d_frog$propsurv, ylim = c(0, 1), pch = 16, xaxt = "n",
+     xlab = "tank", ylab = "proportion survival", col = rangi2)
+axis(1, at = c(1, 16, 32, 48), labels = c(1, 16, 32, 48))
+points(d_frog$propsurv.est)
+abline(h = mean(inv_logit(post$a_bar)), lty = 2)
+abline(v = c(16.5, 32.5), lwd = 0.5)
+text(8, 0, "small tanks"); text(24, 0, "medium tanks"); text(40, 0, "large tanks")
+```
+
+- Blue = raw proportion in each tank; open circles = multilevel estimates; dashed line = estimated population mean
+- **Shrinkage** is strongest for **small tanks** (less data) and for tanks **far from the mean**
+
+::: {.notes}
+The pond simulation in the book (13.2) shows that partial pooling estimates have lower error than both no
+pooling and complete pooling, especially for small ponds. Biology hook: sites, populations, years, individuals
+with repeated measures; rare species with few observations borrow information from common ones.
+:::
+
+## More than one type of cluster
+
+::: {.chapter}
+Chapter 13 - Chimpanzees again: actors and experimental blocks
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+#| label: m13.4
+#| cache: false
+#| results: hide
+dat_chimp$block_id <- d_chimp$block
+
+m13.4 <- ulam(alist(
+  pulled_left ~ dbinom(1, p),
+  logit(p) <- a[actor] + g[block_id] + b[treatment],
+  b[treatment] ~ dnorm(0, 0.5),
+  # adaptive priors
+  a[actor] ~ dnorm(a_bar, sigma_a),
+  g[block_id] ~ dnorm(0, sigma_g),
+  # hyperpriors
+  a_bar ~ dnorm(0, 1.5),
+  sigma_a ~ dexp(1),
+  sigma_g ~ dexp(1)),
+  data = dat_chimp, chains = 4, cores = 4, log_lik = TRUE)
+```
+- **Cross-classified**: each pull belongs to an actor *and* a block. Only one $\bar\alpha$: the other cluster means are 0
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: m13.4-sigmas
+#| echo: false
+#| fig-width: 5
+#| fig-height: 3.2
+post4 <- extract.samples(m13.4)
+dens(post4$sigma_a, xlim = c(0, 4), ylim = c(0, 3.5), lwd = 2,
+     xlab = "standard deviation among clusters")
+dens(post4$sigma_g, add = TRUE, lwd = 2, col = "firebrick")
+legend("topright", bty = "n", lwd = 2, col = c("black", "firebrick"),
+       legend = c("actors (σ_a)", "blocks (σ_g)"))
+```
+- Actors vary a lot; blocks hardly at all. The model learns this, and shrinks the block effects to ~0
+- Expect **divergent transitions** in this model: see the next slide
+:::
+::::
+
+## Divergent transitions and non-centered priors
+
+::: {.chapter}
+Chapter 13 - Same model, different parameterization
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+**Centered** (as written above)
+$$
+\alpha_j \sim \text{Normal}(\bar\alpha, \sigma_\alpha)
+$$
+
+**Non-centered**: sample standardized offsets, then rescale
+$$
+\begin{aligned}
+z_j &\sim \text{Normal}(0, 1) \\
+\alpha_j &= \bar\alpha + \sigma_\alpha z_j
+\end{aligned}
+$$
+
+- When $\sigma$ is small, the centered posterior is a steep **funnel** that HMC cannot explore; it **diverges**
+- Non-centered moves the funnel out of the posterior: same model, much smoother geometry
+- Alternative quick fix: increase `adapt_delta` (smaller steps)
+:::
+
+::: {.column width="50%"}
+```r
+m13.4nc <- ulam(alist(
+  pulled_left ~ dbinom(1, p),
+  logit(p) <- a_bar + z[actor] * sigma_a +
+               x[block_id] * sigma_g + b[treatment],
+  b[treatment] ~ dnorm(0, 0.5),
+  z[actor] ~ dnorm(0, 1),
+  x[block_id] ~ dnorm(0, 1),
+  a_bar ~ dnorm(0, 1.5),
+  sigma_a ~ dexp(1),
+  sigma_g ~ dexp(1),
+  # recover the actor and block effects
+  gq> vector[actor]:a <<- a_bar + z * sigma_a,
+  gq> vector[block_id]:g <<- x * sigma_g),
+  data = dat_chimp, chains = 4, cores = 4)
+```
+- Non-centered fits give **larger** `n_eff` for almost every parameter
+- `brms` uses the non-centered form automatically
+:::
+::::
+
+::: {.takeaway}
+The folk theorem again: divergent transitions are a message about the **posterior geometry**. Don't ignore them.
+:::
+
+## Posterior predictions for multilevel models
+
+::: {.chapter}
+Chapter 13 - Which clusters are you predicting for?
+:::
+
+- **Same clusters** (e.g., actor 2 in a new experiment): use that cluster's own $\alpha_j$ from the posterior (`link()`)
+- **New clusters** (a new chimpanzee, a new pond, a new site): the cluster-specific estimates are irrelevant. Instead:
+  - **Average actor**: set the varying effect to $\bar\alpha$; shows the treatment effect for a typical individual
+  - **Marginal of actor**: simulate new $\alpha \sim \text{Normal}(\bar\alpha, \sigma_\alpha)$ from the posterior; includes variation among individuals
+
+```r
+# predictions for 1000 new actors, marginal over the population of actors
+post <- extract.samples(m13.4)
+a_sim <- with(post, rnorm(length(a_bar), a_bar, sigma_a))
+p_link_asim <- function(treatment) inv_logit(a_sim + post$b[, treatment])
+p_raw_asim <- sapply(1:4, p_link_asim)
+```
+
+::: {.takeaway}
+Posterior predictive checks look different in multilevel models: the model **should not** reproduce raw cluster means exactly; shrinkage is the point.
+:::
+
+::: {.notes}
+Plot the "average actor" vs "marginal of actor" figures if time permits (Fig 13.7 in the book).
+For the marginal prediction the uncertainty is much wider because it includes the variation among actors.
+:::
+
+
+## Overthinking it - Model fit and cross-validation for hierarchical data
+
+psis-loo and WAIC estimate the leave-one-out predictive accuracy. 
+When the data have structure (groupings, repeated measures, nesting, spatial, or temporal structure), it's not clear what leave-one-out means (**one what**).  
+There are psis-loo related approaches for some structured data, e.g., [approximate leave-future-out cross-validation for time series](https://mc-stan.org/loo/articles/loo2-lfo.html) https://mc-stan.org/loo/articles/loo2-lfo.html 
+
+You may want to consider a bespoke approach to cross-validation that matches your models and questions of interest, such as leave-one-group-out, leave-future-out (time series), or leave-one-region-out (spatial).
+[Roberts et al. 2016. Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure](https://doi.org/10.1111/ecog.02881)
+https://doi.org/10.1111/ecog.02881 
+
+::: {.takeaway}
+With structured data, cross-validation that respects the structure may (often) result in different relative fit among models than leave-one-out CV, psis-loo, or WAIC.
+:::
+
+
+## Multilevel models in `brms`
+
+::: {.chapter}
+Side quest: varying intercepts with `(1 | cluster)`
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+#| label: m13.2brms
+#| results: hide
+detach("package:rethinking", unload = TRUE) # rethinking and brms conflict
+
+library(brms)
+m13.2brms <- brm(
+  data   = d_frog,
+  family = binomial,
+  surv | trials(density) ~ 1 + (1 | tank),  # varying intercepts
+  prior  = c(
+    prior(normal(0, 1.5), class = Intercept), # a_bar ~ dnorm(0, 1.5)
+    prior(exponential(1), class = sd)         # sigma ~ dexp(1)
+  ),
+  backend = "cmdstanr",
+  seed  = 13,
+  cores = 4,
+  file  = "extra/m13_2_brms" # fits once, then reloads the saved model
+)
+```
+- Syntax for varying effects follows `lme4` package style. *( varying parameter(s) | grouping variable(s) )*. 
+
+:::
+
+::: {.column width="50%"}
+```{r}
+#| label: m13.2brms-summary
+# a_bar and sigma: compare to precis(m13.2)
+posterior_summary(m13.2brms, probs = c(0.055, 0.945),
+                  variable = c("b_Intercept", "sd_tank__Intercept"))
+```
+
+- More [examples from the book with brms](https://solomon.quarto.pub/sr2/13.html)
+https://solomon.quarto.pub/sr2/13.html
+- Exploring group-level effects and predictions:
+- `ranef()`: offsets from the mean; `coef()`: cluster-specific estimates
+- `predict(..., re_formula = NA)` → average cluster; `allow_new_levels = TRUE` → new clusters
+:::
+::::
+
+# Wrap-up {background-color="#1f4e79"}
+
+## Take-home messages
+
+1. **Fit to the sample is not the goal**: overfitting and underfitting both damage prediction. Cross validation, PSIS-loo, and WAIC estimate out-of-sample accuracy
+2. **The best predictive model is not necessarily the right causal model**; model comparison cannot replace the DAG
+3. **Interactions** mean the effect of one variable depends on another: **plot** them
+4. **MCMC** (HMC) lets us fit almost any model, and it **tells us when something is wrong**: check `Rhat`, `n_eff`, trace plots and divergences
+5. **Maximum entropy** picks the likelihood; the **link function** connects the linear model to its parameter
+6. In GLMs, priors and parameters are on the **link scale**: simulate priors and report effects on the **outcome scale**
+7. **Multilevel models** learn the prior from the data: partial pooling gives better estimates, especially for small clusters
+8. **Still: draw the DAG first.** The workflow from Chapters 1–6 holds; we just have bigger golems
+
+::: {.notes}
+Point to Chapter 14 (adventures in covariance): varying slopes, correlated varying effects, and Gaussian
+processes extend the multilevel idea to everything in the linear model. Chapter 12 (mixtures and ordered
+categorical outcomes) skipped this, but follows directly from Ch 10–11.
+:::

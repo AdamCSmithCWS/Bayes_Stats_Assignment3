@@ -62,7 +62,7 @@ if(use_likelihood){ // only uses the observed counts (bands) if use_likelihood =
   //priors
   sd_season ~ exponential(5);// prior for the standard deviaiton using the exponential distribution
   beta_climate ~ normal(0,1);
-  alpha ~ normal(0,1);
+  alpha ~ student_t(3,4,1);
   season ~ normal(0,1);
   sdnoise ~ normal(0,1);
 
@@ -73,6 +73,6 @@ generated quantities {
   array[n_days] int<lower=0> bands_sim;
   // simulated values of bands based on the estimated parameters
   // these bands_sim provide prior predictions if use_likelihood == 0 and posterior predictions if use_likelihood == 1
-  bands_sim = poisson_log_rng(E); // generates poisson distributed values with mean = E
+  // bands_sim = poisson_log_rng(E); // generates poisson distributed values with mean = E
   bands_sim = neg_binomial_2_log_rng(E,phi); // generates poisson distributed values with mean = E
 }

@@ -466,7 +466,20 @@ m4.3 <- quap(
     b ~ dlnorm( 0 , 1 ) ,
     sigma ~ dunif( 0 , 50 )
   ) , data=d2 )
+#dmeonstrating the posterior correlation when the linear predictor is not centered
+m4.3c <- quap(
+  alist(
+    height ~ dnorm( mu , sigma ) ,
+    mu <- a + b*( weight ) ,
+    a ~ dnorm( 0, 20) ,
+    b ~ dlnorm( 0 , 1 ) ,
+    sigma ~ dunif( 0 , 50 )
+  ) , data=d2 )
 
+s1 <- extract.samples(m4.3)
+s2 <- extract.samples(m4.3c)
+plot(s1$a,s1$b)
+plot(s2$a,s2$b)
 ## R code 4.43
 m4.3b <- quap(
   alist(
@@ -1535,6 +1548,18 @@ m7.6 <- quap(
       b[5]*mass_std^5 + b[6]*mass_std^6,
     a ~ dnorm( 0.5 , 1 ),
     b ~ dnorm( 0 , 10 )
+  ), data=d , start=list(b=rep(0,6)) )
+
+
+m7.6a <- quap(
+  alist(
+    brain_std ~ dnorm( mu , exp(log_sigma) ),
+    mu <- a + b[1]*mass_std + b[2]*mass_std^2 +
+      b[3]*mass_std^3 + b[4]*mass_std^4 +
+      b[5]*mass_std^5 + b[6]*mass_std^6,
+    a ~ dnorm( 0.5 , 1 ),
+    b ~ dnorm( 0 , 10 ),,
+    log_sigma ~ dnorm( 0 , 1 )
   ), data=d , start=list(b=rep(0,6)) )
 
 ## R code 7.10

@@ -1,0 +1,618 @@
+---
+title: "Writing Models in Stan"
+format: 
+  typst:
+      include-in-header:
+      - text: |
+          #show link: set text(fill: blue)
+          #show link: underline
+editor: visual
+---
+
+## Why write models in Stan
+
+**Clarity** - you know exactly what the model is doing and what each parameter represents (simplifies interpretation and model assessment).
+
+**Flexibility** - you can build a truly bespoke model that fits your data structure perfectly and estimates exactly what you want it to (especially useful for complex models and/or assessing comparisons or summaries of parameters, e.g., differences between group means).
+
+## Why not write models in Stan
+
+**Speed** - with some small changes to the formula, brms can probably fit the collection of models that you are interested in, even quite complex models.
+
+**Safety** - with great power, comes great responsibility. Extra important to follow a careful workflow, including prior predictive checks, fitting the model to simulated data and confirming it recovers the true parameter values, convergence diagnostics, and posterior predictive checks.
+
+```{r, echo=TRUE,message=FALSE, warning=FALSE}
+library(cmdstanr)
+library(rethinking)
+library(kableExtra)
+library(tidyverse)
+```
+
+## Structure of a Stan model
+
+A stan program [is divided into "blocks"](https://mc-stan.org/docs/reference-manual/blocks.html). Three blocks are almost always included (not technically necessary, but assume they are for now).
+
+1.  **"data"** block: where you declare the data types, their names, dimensions, and any restrictions, such as upper limits (\<upper=1\>) or lower limits (\<lower=0\>) . Each named data object must be matched by a named element of the `list` that you will create in R.
+
+2.  **"parameters"** block: This is where you declare the parameters you want to model, their names, dimensions, and restrictions. For example, in a simple linear regression, you'll need three parameters, the intercept, slope, and the standard deviation of the errors around the regression line.
+
+3.  **"model"** block: This is where you define the distributions (e.g., beta\~normal(0,1)) used in the likelihood and the priors.
+
+Four blocks are optional:
+
+- **"functions"**
+  - You can define a custom function for use in the model. You probably won't use this at first, but it's very flexible. It can be a function to sample from a custom distribution, a complex calculation that needs to be run multiple times, etc.
+- **"transformed data"**
+  - Can be very simple calculations (e.g., defining an n-1 value), sorting or grouping of data, defining training and testing groups for cross-validation.
+- **"transformed parameters"**
+  - Summaries of parameters and data that are necessary to calculate the likelihood and that you want to use later in the model (in the model or generated quantities blocks).
+- **"generated quantities"**
+  - Derived quantities based on parameters, data, and random numbers (e.g., posterior predictions or some random variate from a normal distribution with a mean and sd based on parameters).
+
+Comments are indicated by "//", and strongly appreciated by future-you.
+
+The order is critical: model blocks **must** occur in this order:
+
+```{r, eval=FALSE}
+functions {
+}
+
+data {
+}
+
+transformed data {
+}
+
+parameters {
+}
+
+transformed parameters {
+}
+
+model {
+}
+
+generated quantities {
+}
+```
+
+### Declaring the type, name, and dimensions of EVERYTHING
+
+Every variable (including data and parameters) in a Stan model must be explicitly declared: the data type, dimension, and name. Each block begins (almost always) with declaration statements that tell the program what to expect. They are generally global (if declared in one block, they can be used in following blocks, and the names cannot be used twice), except for two conditions.
+
+1.  In the model block, they are always local. If a variable is declared in the model block, it will not be accessible outside of the model block, but it can be re-declared in a subsequent block (see variable `mu` in model 9.1 below).
+
+2.  Within a loop, variables are always local. They get overwritten at each stage of the loop and so are not accessible anywhere else.
+
+## Example cmdstanr model
+
+Here I've taken some of the code from Chapter 9 to set up model m9.1: the terrain ruggedness model (first fit with `quap` as m8.3 in Chapter 8). It's a linear regression of standardized log GDP per capita on standardized terrain ruggedness, with a separate intercept and slope for African and non-African nations, indexed by `cid` (continent id).
+
+Data setup, including defining a list in R (`dat_slim`), that has three components, named to match the data variable names.
+
+```{r 9-11, message=FALSE,warning=FALSE}
+## R code 9.11 - taken directly from the book
+library(rethinking)
+data(rugged)
+d <- rugged
+d$log_gdp <- log(d$rgdppc_2000)
+dd <- d[ complete.cases(d$rgdppc_2000) , ]
+dd$log_gdp_std <- dd$log_gdp / mean(dd$log_gdp)
+dd$rugged_std <- dd$rugged / max(dd$rugged)
+dd$cid <- ifelse( dd$cont_africa==1 , 1 , 2 )
+
+## R code 9.13
+dat_slim <- list(
+    log_gdp_std = dd$log_gdp_std,
+    rugged_std = dd$rugged_std,
+    cid = as.integer( dd$cid )
+)
+```
+
+Then we define and fit the model with `ulam`, using 4 chains, run in parallel `cores=4`, and adding the `log_lik=TRUE` argument so we can calculate WAIC etc.
+
+```{r ulam, warning=FALSE, message=FALSE, eval=FALSE}
+## R code 9.16
+## (log_lik = TRUE is added here, it is not in the book's version;
+## it lets us calculate WAIC and PSIS-LOO later on)
+m9.1 <- ulam(
+  alist(
+    log_gdp_std ~ dnorm( mu , sigma ) ,
+    mu <- a[cid] + b[cid]*( rugged_std - 0.215 ) ,
+    a[cid] ~ dnorm( 1 , 0.1 ) ,
+    b[cid] ~ dnorm( 0 , 0.3 ) ,
+    sigma ~ dexp( 1 )
+  ) , data=dat_slim , chains=4 , cores=4 , log_lik=TRUE ,
+  messages = FALSE, file = "m9_1_ulam") # saves to rds file
+
+
+```
+
+```{r, echo=FALSE}
+m9.1 <- readRDS("m9_1_ulam.rds") # saved in previous chunk
+```
+
+```{r}
+
+pr_9_1 <- precis(m9.1,depth = 2) 
+
+tab_9_1 <- pr_9_1 |> 
+  as_tibble() |> 
+  mutate(variable = pr_9_1@row.names) |> 
+  relocate(variable)
+kableExtra::kable(tab_9_1,digits = 3)
+```
+
+### Stan code for the model
+
+Then we'll use the rethinking function `stancode` to extract the model as it was written in Stan. The output of the function is a character vector, that we can write to a text file with a .stan extension.
+
+```{r, message=FALSE}
+m9.1_stan_code <- stancode(m9.1)
+cat(m9.1_stan_code,
+    file = "m9.1_Stan_code.stan") # writing the text file
+```
+
+The model includes four blocks, each defined by the curly braces. Here's the data block with some added annotation, where the three data variables are declared (everything between the curly braces that follow the key word `data`).
+
+``` stan
+data{
+    vector[170] log_gdp_std; // the response variable: log GDP, scaled by its mean
+    vector[170] rugged_std; // the predictor: ruggedness, scaled by its maximum
+    array[170] int cid; // the indicator for continent (1 = Africa, 2 = not Africa)
+}
+```
+
+Notice that these are the same names and dimensions as the `dat_slim` list. The continuous variables are declared as `vector`s, while the index variable `cid` is an array of integers.
+
+```{r}
+str(dat_slim)
+```
+
+The overthinking box on page 334 in Section 11.1.1 explains more of the components of the Stan model that `ulam` writes, including the log likelihood calculation.
+
+### An elaboration of the Stan model.
+
+If I was writing this Stan model for my own use, I would generalise some of the components so that I could run it on different datasets. In this case, that means defining some of the dimensions (number of observations, number of continent groups) as data in the model. First, add two components to the data list.
+
+```{r}
+dat_slim[["N"]] <- length(dat_slim[["log_gdp_std"]]) # number of observations
+dat_slim[["n_cid"]] <- max(dat_slim[["cid"]]) # number of continent groups
+```
+
+Then we can re-write the Stan code so that it will work with any size of dataset and any number of groups. We can use these dimensions in the variable declaration lines in the data, parameters, model, and generated quantities blocks, as well as the loops.
+
+I've made three other changes:
+
+- The centering value `0.215` (the mean of `rugged_std`) was typed into the `ulam` formula by hand. Here it is calculated in a **transformed data** block, so it will be correct for any dataset.
+- `mu` is declared in the model block *and* again in generated quantities, so that the log_lik variable can be calculated. That's allowed because variables declared in the model block are local to it. Only the version declared in generated quantities is saved in the output.
+- The generated quantities block also calculates `b_diff`, the difference between the African and non-African slopes (the key comparison in the Chapter 8 interaction story), the pointwise log-likelihood `log_lik` (for WAIC and PSIS-LOO), and a posterior predictive dataset `y_rep`.
+
+``` stan
+data{
+    int<lower=1> N; // number of observations
+    int<lower=1> n_cid; // number of continent groups
+    vector[N] log_gdp_std; // the response variable: log GDP, scaled by its mean
+    vector[N] rugged_std; // the predictor: ruggedness, scaled by its maximum
+    array[N] int<lower=1, upper=n_cid> cid; // the indicator for continent (1 = Africa, 2 = not Africa)
+}
+
+transformed data{
+    real rugged_bar = mean(rugged_std); // replaces the hard-coded 0.215
+}
+
+parameters{
+    vector[n_cid] a; // intercepts (log GDP at average ruggedness)
+    vector[n_cid] b; // slopes
+    real<lower=0> sigma; // sd of observations around mu
+}
+
+model{
+    vector[N] mu; // local to the model block
+    a ~ normal( 1 , 0.1 );
+    b ~ normal( 0 , 0.3 );
+    sigma ~ exponential( 1 );
+    for ( i in 1:N ) {
+        mu[i] = a[cid[i]] + b[cid[i]] * ( rugged_std[i] - rugged_bar );
+    }
+    log_gdp_std ~ normal( mu , sigma );
+}
+
+generated quantities{
+    vector[N] mu; // re-declared here, so it is saved in the output
+    vector[N] log_lik; // pointwise log-likelihood
+    array[N] real y_rep; // posterior predictive draws
+    real b_diff = b[1] - b[2]; // slope difference: Africa minus not Africa
+    for ( i in 1:N ) {
+        mu[i] = a[cid[i]] + b[cid[i]] * ( rugged_std[i] - rugged_bar );
+        log_lik[i] = normal_lpdf( log_gdp_std[i] | mu[i] , sigma );
+        y_rep[i] = normal_rng( mu[i] , sigma );
+    }
+}
+```
+
+I'll write that model to another .stan text file to save it.
+
+```{r}
+write("
+data{
+    int<lower=1> N; // number of observations
+    int<lower=1> n_cid; // number of continent groups
+    vector[N] log_gdp_std; // the response variable: log GDP, scaled by its mean
+    vector[N] rugged_std; // the predictor: ruggedness, scaled by its maximum
+    array[N] int<lower=1, upper=n_cid> cid; // the indicator for continent (1 = Africa, 2 = not Africa)
+}
+
+transformed data{
+    real rugged_bar = mean(rugged_std); // replaces the hard-coded 0.215
+}
+
+parameters{
+    vector[n_cid] a; // intercepts (log GDP at average ruggedness)
+    vector[n_cid] b; // slopes
+    real<lower=0> sigma; // sd of observations around mu
+}
+
+model{
+    vector[N] mu; // local to the model block
+    a ~ normal( 1 , 0.1 );
+    b ~ normal( 0 , 0.3 );
+    sigma ~ exponential( 1 );
+    for ( i in 1:N ) {
+        mu[i] = a[cid[i]] + b[cid[i]] * ( rugged_std[i] - rugged_bar );
+    }
+    log_gdp_std ~ normal( mu , sigma );
+}
+
+generated quantities{
+    vector[N] mu; // re-declared here, so it is saved in the output
+    vector[N] log_lik; // pointwise log-likelihood
+    array[N] real y_rep; // posterior predictive draws
+    real b_diff = b[1] - b[2]; // slope difference: Africa minus not Africa
+    for ( i in 1:N ) {
+        mu[i] = a[cid[i]] + b[cid[i]] * ( rugged_std[i] - rugged_bar );
+        log_lik[i] = normal_lpdf( log_gdp_std[i] | mu[i] , sigma );
+        y_rep[i] = normal_rng( mu[i] , sigma );
+    }
+}"
+,
+
+"m9.1_modified_Stan_code.stan")
+```
+
+## HMC sampling using cmdstanr
+
+The R package `cmdstanr` is the go-to package for using Stan from within R. It's used in the backend of the packages `rethinking` and `brms`. The package `rstan` has much of the same functionality, but because it is housed on CRAN, it runs an older version of Stan.
+
+If you haven't already installed cmndstanr, the package has [great set-up documentation](https://mc-stan.org/cmdstanr/articles/cmdstanr.html) and tools built into the package to make sure your set-up works.
+
+### Special note for Windows users
+
+If you're running Stan on a Windows system, you should take advantage of the `cmdstanr` functions that run `Stan` models in Linux. This will likely cut the MCMC run-times by 30-50%.
+
+Installing [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install) is a small hassle, but only needs to be done once. Follow the directions at the above link.
+
+Once the WSL installation is complete, re-install `cmdstan` using `cmdstanr::install_cmdstan(overwrite = TRUE, wsl = TRUE)`. Now, everytime you run a model using `cmdstan` (and therefore anytime you run a model using `rethinking` or `brms`), it will use the Linux installation to run Stan. It's seamless and you'll be very thankful you did it, if you ever want to fit a large model and/or model large datasets.
+
+There are three basic steps to fitting a model in `cmdstanr`.
+
+### 1 - Compile the model
+
+```{r}
+library(cmdstanr)
+m9.1_stan <- cmdstanr::cmdstan_model("m9.1_modified_Stan_code.stan")
+```
+
+### 2 - Sample
+
+Now we can fit the model using cmdstanr. If you want to save a fitted model, use the `save_object()` function built into the fitted cmdstanr model object (details below).
+
+```{r, eval=FALSE}
+stan_fit <- m9.1_stan$sample(
+data = dat_slim,
+seed = 1999, # not necessary
+chains = 4, # default
+parallel_chains = 4, # default
+refresh = 1000, # reduces the number of messages
+iter_warmup = 1000, # default
+iter_sampling = 1000 # default
+)
+stan_fit$save_object("m9-1_stan.rds")
+```
+
+```{r, echo=FALSE}
+stan_fit <- readRDS("m9-1_stan.rds")
+```
+
+### 3 - Summarise
+
+The `$summary()` function built into the fitted model object provides parameter summaries as well as convergence diagnostics. Because the output also includes 170 values each of `mu`, `log_lik`, and `y_rep`, we'll ask for just the parameters and `b_diff`.
+
+```{r}
+fit_sum <- stan_fit$summary(variables = c("a", "b", "sigma", "b_diff"))
+kableExtra::kable(fit_sum,
+                  digits = 3)
+```
+
+The estimates for `a`, `b`, and `sigma` should be very close to those from m8.3 (fit with `quap`) and from the `ulam` version of m9.1. `b_diff` summarises the evidence that the relationship between ruggedness and GDP differs between African and non-African nations. Because it is calculated from each posterior draw, its uncertainty is fully propagated.
+
+With these built-in functions that use the `$` method on a cmdstanr object, you'll find the help documentation easier to access if you use the `::` syntax to explicitly define what package's documentation to search. For example `?cmdstanr::summary`, gets you right to the documentation for summary from the cmdstanr package.
+
+Save the output from cmdstanr. Stan saves each iteration in a series of csv files by default stored in a temporary directory, but it doesn't load everything into the R-session. So, to ensure that everything is saved (all posterior draws and diagnostics) use the `$save_object` function with the fitted model.
+
+```{r}
+stan_fit$save_object("saved_stan_fit.rds") #must add the .rds
+```
+
+### Assessing model fit (WAIC and PSISloo)
+
+The cmdstanr includes a function to calculate the psis_loo for any model that parameter name log_lik in the generated quantities block.
+
+```{r}
+loo_psis <- stan_fit$loo()
+loo_psis
+```
+
+But if you want to calculate waic, you'll have to extract the posterior draws and use the loo package functions.
+
+```{r, message=FALSE}
+library(loo)
+log_lik_draws <- stan_fit$draws("log_lik")
+loo_waic <- waic(log_lik_draws)
+loo_waic
+```
+
+### Visualising the posterior
+
+To examine trace plots, etc. there are a two options that I tend to use.
+
+#### package bayesplot to visualise particular parameters
+
+This package has many other useful plotting options, in addition to the trace plots. Note, that again, you need to extract the posterior samples using the `$draws` function on the cmdstanr object.
+
+```{r, message=FALSE,warning=FALSE}
+#library(bayesplot)
+
+trace <- bayesplot::mcmc_trace(stan_fit$draws(),
+                               pars = c("a[1]",
+                                        "b[1]",
+                                        "sigma"))
+
+trace
+```
+
+The `y_rep` draws from the generated quantities block make a posterior predictive check straightforward. Here, each light line is the density of one simulated dataset, compared to the density of the observed data.
+
+```{r, message=FALSE,warning=FALSE}
+y_rep_draws <- stan_fit$draws("y_rep", format = "matrix")
+bayesplot::ppc_dens_overlay(y = dat_slim$log_gdp_std,
+                            yrep = y_rep_draws[1:50, ])
+```
+
+To explore multiple parameters and relationships among those parameters, you can use the package shinystan to interactively explore the convergence, correlations among parameters, etc.
+
+```{r, eval=FALSE}
+library(shinystan)
+shinystan::launch_shinystan(stan_fit)
+```
+
+## Hierarchical version example
+
+Hierarchical (multilevel) models arrive in Chapter 13. This section previews one, so feel free to skip it for now and come back to it later.
+
+In m9.1, the intercepts and slopes for the two continent groups are estimated independently of each other. With only two groups, that's sensible. But with many groups (say, regions of the world), we could let the group intercepts share information by drawing them from a common population distribution with mean `a_bar` and standard deviation `sigma_a`. That's a varying-intercepts model.
+
+Since the `rugged` data only have two continent groups, we'll simulate a dataset with the same structure as m9.1 (a standardized outcome, a predictor, and a group index) but with eight groups. A bonus of simulating is that we know the true parameter values and can check whether the model recovers them (one of the workflow steps from the start of this document). To keep it simple, the groups share one slope.
+
+```{r}
+set.seed(2026)
+n_groups <- 8
+n_per_group <- 15
+group_id <- rep(1:n_groups, each = n_per_group)
+x <- runif(length(group_id), 0, 1) # a predictor on a 0-1 scale, like rugged_std
+
+# true parameter values
+a_bar_true <- 1
+sigma_a_true <- 0.1
+b_true <- 0.2
+sigma_true <- 0.1
+a_true <- rnorm(n_groups, a_bar_true, sigma_a_true)
+
+y_h <- rnorm(length(group_id),
+             a_true[group_id] + b_true * (x - mean(x)),
+             sigma_true)
+
+dat_list_h <- list(
+  y = y_h,
+  x = x,
+  group_id = group_id, # the grouping variable
+  n_groups = n_groups,
+  N = length(y_h))
+```
+
+### Hierarchical model code
+
+Here's the Stan code that we write to a text file in the same way as before (wrapping it all in quotes and using the `write` function)
+
+```{r, echo=FALSE}
+write("
+data{
+    int<lower=1> N; // number of observations
+    int<lower=1> n_groups; // number of groups
+    vector[N] y; // the response variable
+    vector[N] x; // the predictor
+    array[N] int<lower=1, upper=n_groups> group_id; // the indicator for group
+}
+
+transformed data{
+    real x_bar = mean(x);
+}
+
+parameters{
+     vector[n_groups] a_raw; // uncentered parameterisation
+     real a_bar; // population mean of the group intercepts
+     real<lower=0> sigma_a; // sd of group intercepts
+     real b; // slope, shared by all groups
+     real<lower=0> sigma; // sd of observations around mu
+}
+
+// including a transformed parameters block to account for
+// the uncentered parameterisation
+transformed parameters {
+  vector[n_groups] a; // group intercepts
+
+  a = a_bar + sigma_a * a_raw;
+  // vectorized re-scaling and centering of a_raw
+  // equivalent to a ~ normal(a_bar, sigma_a);
+}
+
+model{
+    vector[N] mu;
+    a_bar ~ normal( 1 , 0.1 );
+    a_raw ~ std_normal(); // same as writing normal(0,1)
+    sigma_a ~ exponential( 1 );
+    b ~ normal( 0 , 0.3 );
+    sigma ~ exponential( 1 );
+
+    for ( i in 1:N ) {
+        mu[i] = a[group_id[i]] + b * ( x[i] - x_bar );
+    }
+    y ~ normal( mu , sigma );
+}
+
+generated quantities{
+    vector[N] log_lik;
+    array[N] real y_rep;
+    for ( i in 1:N ) {
+        real mu_i = a[group_id[i]] + b * ( x[i] - x_bar ); // local to the loop
+        log_lik[i] = normal_lpdf( y[i] | mu_i , sigma );
+        y_rep[i] = normal_rng( mu_i , sigma );
+    }
+}"
+,
+
+"m9.1_hierarchical_Stan_code.stan")
+```
+
+``` stan
+data{
+    int<lower=1> N; // number of observations
+    int<lower=1> n_groups; // number of groups
+    vector[N] y; // the response variable
+    vector[N] x; // the predictor
+    array[N] int<lower=1, upper=n_groups> group_id; // the indicator for group
+}
+
+transformed data{
+    real x_bar = mean(x);
+}
+
+parameters{
+     vector[n_groups] a_raw; // uncentered parameterisation
+     real a_bar; // population mean of the group intercepts
+     real<lower=0> sigma_a; // sd of group intercepts
+     real b; // slope, shared by all groups
+     real<lower=0> sigma; // sd of observations around mu
+}
+
+// including a transformed parameters block to account for
+// the uncentered parameterisation
+transformed parameters {
+  vector[n_groups] a; // group intercepts
+
+  a = a_bar + sigma_a * a_raw;
+  // vectorized re-scaling and centering of a_raw
+  // equivalent to a ~ normal(a_bar, sigma_a);
+}
+
+model{
+    vector[N] mu;
+    a_bar ~ normal( 1 , 0.1 );
+    a_raw ~ std_normal(); // same as writing normal(0,1)
+    sigma_a ~ exponential( 1 );
+    b ~ normal( 0 , 0.3 );
+    sigma ~ exponential( 1 );
+
+    for ( i in 1:N ) {
+        mu[i] = a[group_id[i]] + b * ( x[i] - x_bar );
+    }
+    y ~ normal( mu , sigma ); // likelihood
+}
+
+generated quantities{
+    vector[N] log_lik;
+    array[N] real y_rep;
+    for ( i in 1:N ) {
+        real mu_i = a[group_id[i]] + b * ( x[i] - x_bar ); // local to the loop
+        log_lik[i] = normal_lpdf( y[i] | mu_i , sigma );
+        y_rep[i] = normal_rng( mu_i , sigma );
+    }
+}
+```
+
+### Compiling the hierarchical model
+
+```{r}
+m9.1_hierarchical_stan <- cmdstanr::cmdstan_model("m9.1_hierarchical_Stan_code.stan")
+```
+
+### Sampling from the hierarchical model
+
+```{r, eval=FALSE}
+stan_fit_hierarchical <- m9.1_hierarchical_stan$sample(
+data = dat_list_h,
+seed = 1999, # not necessary
+chains = 4, # default
+parallel_chains = 4, # default
+refresh = 1000, # reduces the number of messages
+iter_warmup = 1000, # default
+iter_sampling = 1000, # default
+show_exceptions = FALSE # this silences the initial value exceptions
+)
+stan_fit_hierarchical$save_object("m9.1_hierarchical_stan.rds")
+```
+
+```{r, echo=FALSE}
+stan_fit_hierarchical <- readRDS("m9.1_hierarchical_stan.rds")
+
+```
+
+Check the sampler messages for warnings about divergent transitions. Hierarchical models are prone to them, especially when there are few groups or `sigma_a` is small, and the non-centered parameterisation used here for the group intercepts is one of the main tools for avoiding them. If divergent transitions do appear, exploring the model output in shinystan will almost certainly help you understand why: `shinystan::launch_shinystan(stan_fit_hierarchical)`.
+
+### Did the model recover the true values?
+
+```{r}
+fit_sum_h <- stan_fit_hierarchical$summary(
+  variables = c("a_bar", "sigma_a", "b", "sigma", "a")) |>
+  dplyr::select(variable, mean, q5, q95, rhat) |>
+  dplyr::mutate(true_value = c(a_bar_true, sigma_a_true, b_true,
+                               sigma_true, a_true)) 
+
+demo <- ggplot(data = fit_sum_h,
+               aes(x = variable,y = mean))+
+  geom_pointrange(aes(ymin = q5,
+                      ymax = q95),
+                  colour = 3)+
+  geom_point(aes(x = variable, 
+                 y = true_value),
+             alpha = 0.5,
+             inherit.aes = FALSE)+
+  theme_bw()+
+  ylab("Estimate and True")+
+  coord_flip()
+  
+print(demo)
+
+```
+
+The true values generally fall within the 90% intervals (`q5` to `q95`).
+
+## Additional resources
+
+The [main Stan website](https://mc-stan.org/users/documentation/) has lots of useful information.
+
+The [Stan user guide](https://mc-stan.org/docs/stan-users-guide/) has a huge collection of example models. For example, here's the section that covers [regression models](https://mc-stan.org/docs/stan-users-guide/regression.html).
+
+The [Stan reference manual](https://mc-stan.org/docs/reference-manual/) has the technical bits (e.g., how to declare variables, conditional statements, expressions)
+
+The [Stan Forums](https://discourse.mc-stan.org/), including the questions [tagged with #Ecology](https://discourse.mc-stan.org/tag/ecology).

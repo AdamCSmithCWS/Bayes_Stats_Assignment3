@@ -1,0 +1,156 @@
+---
+title: "Bayesian Stats - Assignment 2"
+date: "2026"
+output: pdf_document
+bibliography: references.bib
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+# Models with memory for grassland bird occurrence
+
+The primary goal of this assignment is to model some real data that include the kind of groupings that lend themselves to multilevel models (also called hierarchical models or partial-pooling models). The data are presences (1) or absences (0) of grassland birds observed during standardized surveys (3-minute observations at a pre-determined point). The observations are a small subset of data from the [North American Breeding Bird Survey](https://doi.org/10.1650/CONDOR-17-83.1) (BBS). BBS surveys are 3-minute counts of all birds seen and heard by a single, highly-skilled observer at 50 predetermined points ("stops") along a route. I've simplified the counts to presence and absence so we can apply a binomial logistic regression style model, and included 5 species that rely exclusively on native grasslands (`bird_guild == "grassland obligate"`) and 5 others that are more tolerant of human activity (`bird_guild == "grassland generalist"`). Almost all grassland birds in Canada have [strongly negative population trends](https://naturecounts.ca/nc/socb-epoc/report/2024/en/#grassland-birds), especially the grassland obligates. 
+There are some covariates for each observation including species, bird_guild, route, stop, year, and the surrounding landcover (in proportions of a 250m radius circle surrounding each count location). Because these are all species known to have comparable habitat we could use species as the grouping factor to pool/share information among species on their response to variations in landcover). There are survey design aspects that may make repeated counts of birds at a given location more similar than counts at another location (e.g., use `route_name` as an intercept to adjust for the repeated measures on the same survey-route).
+
+```{r packages, message=FALSE, out.width=8}
+library(tidyverse)
+library(rethinking)
+library(kableExtra)
+library(patchwork)
+
+birds <- read.csv("Grasslands_and_birds.csv")
+```
+
+## Questions to explore
+
+This is a relatively large dataset (there are `r nrow(birds)` observations in total) that lends itself to a number of possible questions and includes a number of interesting relationships. I will suggest one question to explore, but I am also open to alternatives questions and models that feature multilevel components such as varying intercepts and/or varying effects (treatments, slopes, etc.).
+
+-   Suggested question: Is the presence of grassland birds related to the proportion of grassland (`p_grassland`) in the surrounding landscape, and are those relationships similar among species in a group, or are they more or less independent among species? Such a question could be answered by comparing the predictions and fit of two models that estimate the relationship between grassland amount and presence: **the first** would estimate the relationship for each species independently (no-pooling model) and **the second** would treat each species as a member of all grassland birds, or one of the more specific guilds, by sharing information on the effect of grassland cover among species within the group (partial-pooling/multilevel model).
+    Multilevel models are especially useful when data are relatively sparse. So, it would also be interesting to explore how the estimates differ between the two models among the individual species and whether those differences are related to the amount of data (i.e., the proportion of ) for each species? You could also explore how the answer to this question changes depending on how many years of data are included.
+
+You'll notice that in the example I've given, the causal model is not the primary focus. The goals for this exercise is to explore the multilevel aspects of the modeling: The benefits (or costs) of grouping data and parameters, shrinking parameter estimates towards a mean "hyperparameter", sharing information among members of the groups (routes, species, etc.). These data provide a good opportunity to explore the implications of sharing information that comes with partial-pooling in a multilevel model, and the benefits of building a model that fits the structure of the data. You may want to explore different types of clusters in the same model (varying by route, year, or species), non-centered parameterizations, posterior predictions for groups, or comparing the fit of different models `ulam(...,log_lik = TRUE)` (FYI, my experience with bird-count data is that Pareto-k warnings may be common). Use the content of Chapter 13 as a guide to what you should focus on, but don't write a mini-thesis. You have many other important things to do.
+
+See R code 11.11 in *Statistical Rethinking* for an example of `ulam()` code to fit a binomial logit-link model with independent intercepts for units with repeated measures (e.g., model 11.4 with independent intercepts for each chimp). Then model 13.4 provides a nice example of a hierarchical expansion of the chimp intercepts. These two examples could for the basis for contrasting independent estimates of the intercepts for species with intercepts that share some information among species.  
+
+#### Note: please fit all models using an MCMC or HMC process (e.g., `ulam()`, `brms`, or writing the models in Stan). You should get familiar with using HMC to fit Bayesian models.
+
+## Assessment
+
+Aim to produce a final document that is less than 8-pages in length. Concise is good!. The marking for this assignment will be based on the following:
+
+-   Description of the question - 1
+
+-   Selecting, preparing and describing/plotting the data (keep it simple) - 2
+
+-   Model formulation - 5
+
+    -   priors and their rationale (prior predictions), multilevel aspects, ulam, brms, and/or Stan code
+
+-   Model assessment - 4
+
+    -   posterior predictive checks, convergence,
+
+-   Model interpretation - 5
+
+    -   comparisons of model fit (remember to calculate PSISloo you need `ulam(...,log_lik = TRUE)`), plotting of results to highlight the important conclusions, explaining how the results answer the original question
+
+-   General presentation (coherent, logical, clear, reproducible, and concise) - 3
+
+Note: although this whole dataset is much larger than anything we've used in this course to date, your models will likely include a subset of the data, and even a complex model fit to the entire dataset would require only 10-20 minutes to fit (at least for the collection of ulam models I've fit so far, that's my experience). So you may want to consider some of the tips on *big* data I've included below, but I don't expect you to be over-heating your computers. If you run into any challenges or questions, please don't hesitate to send an email [adam.smith\@ec.gc.ca](mailto:adam.smith@ec.gc.ca){.email}.
+
+## The data
+
+These data are presence/abscence of birds observed by expert birders during surveys for the North American Breeding Bird Survey (BBS). 
+The first few rows of the dataset demonstrate the basic structure. Each row includes the presence (`presence == 1`, or absence if the value in the presence column is 0) of a given species at one of the stops along a BBS route in each year. The `bird_guild` column classifies each species as either a grassland obligate or a grassland generalist. These categories are, of course, over-simplifications of each species' habitat preferences and or tolerance of human activity, but they should be useful here to select or group species that may have similar relationships with the other variables in the dataset.
+
+```{r first columns, message=FALSE, out.width=8}
+kable(head(birds),booktabs = T, row.names = FALSE, digits = 3) 
+
+```
+
+These are the species included here and their guilds, as well as some simple summaries of their data.
+
+```{r species summary, message=FALSE, out.width=8}
+
+sp_sum <- birds %>% 
+  filter(presence == 1) %>% #just presence data
+  group_by(species,bird_guild) %>% 
+  summarise(number_routes = length(unique(route_name)), # number of BBS routes where observed
+            number_years = length(unique(year))) # number of years where observed
+
+sp_means <- birds %>% # including zero values
+  group_by(species,bird_guild) %>% 
+  summarise(overall_occurrence = mean(presence)) %>% #proportion of observations 
+  inner_join(.,sp_sum,
+             by = c("species","bird_guild")) %>% 
+  arrange(bird_guild,overall_occurrence)
+
+kable(sp_means,booktabs = T, row.names = FALSE, digits = 3) 
+```
+
+
+The landcover data here are derived from the 2022 estimate of [grassland in Canada's Prairies](https://doi.org/10.1080/07038992.2026.2658262). The proportion of grassland within 250m of each survey location (stop within a given route) is likely to be an important predictor. However, I've also included the proportions of crops, developed land, and forests within the same buffer. Some or these may be interesting to explore instead of, or in addition to, the effects of grassland. However, don't feel obliged to invest a huge amount of time in thinking about the ecology and the inherent correlations among predictors that represent proportions of a fixed area. 
+
+
+## Other useful info and tips
+
+### Missing year
+
+You'll see also that even though these data include 11 possible years (2015 through 2025), there are only data for 10-years for each species. The BBS was cancelled during the COVID travel-restriction of spring 2020.
+
+
+### Priors with logistic models
+
+Section 11.1.1 has good advice on priors for the probability parameter of binomial(1,p) (i.e., Bernoulli) distributions. 
+
+### Numerical indicators for categorical variables
+
+A reminder that the categories in the dataset are all defined by character variables. But `Stan` and `ulam` will require the groups to be defined as numeric indices. Here is one way to do that that relies on the fact that **R** treats factors as a categorical variable with a set number of possible values, so that `as.integer(factor(x))` always returns a vector of 1:n where n is the number of categories in the original vector `x`. There are also functions in a number of R packages that do this (transform characters to categorical integers).
+
+```{r example_index}
+sp_indicators <- birds %>% #creates a data frame that list each species indicator number
+  select(species) %>% #
+  distinct() %>% # selects just the unique rows so only one row per species
+  mutate(species_ind = as.integer(factor(species))) %>% #creates a 1:n numeric indicator
+  arrange(species_ind)
+
+birds <- birds %>%  # adds the new indicator numbers to the original data frame
+  left_join(sp_indicators,
+            by = c("species")) 
+
+kable(sp_indicators,booktabs = T, row.names = FALSE)
+
+```
+
+### overthinking it a bit...
+
+And here's an example of how to get a numeric indicator for species that is separate within two groups of species (species nested within guild). By using the `group_by(bird_guild)` function then a call to `mutate()`, the numeric indicators for species will be 1:5 for grassland obligate birds, and 1:5 for grassland generalist birds. This maybe a useful trick in the future, but be warned that this 2-dimensional grouping structure may also be difficult to correctly code into the model description in `ulam()`. Don't invest too much time in figuring out complex coding issues for this assignment. Although it's easy to code this kind of 2-dimensional grouping structure in a Stan model, I haven't gotten this kind of structure to work in `ulam()` yet.
+
+```{r example_index2}
+sp_indicators_group <- birds %>% #creates a data frame that list each species indicator number
+  select(species,bird_guild) %>% 
+  distinct() %>% # selects just the unique rows
+  mutate(bird_guild_ind = as.integer(factor(bird_guild))) %>% 
+  group_by(bird_guild) %>% # separate grouping indicators for each bird_guild
+  mutate(species_ind = as.integer(factor(species))) %>% 
+  arrange(species_ind)
+
+kable(sp_indicators_group,booktabs = T, row.names = FALSE)
+
+
+```
+
+### Hints for working with "big" data and possibly complex models
+
+often when contemplating a large dataset such as this one, fitting each model can take a significant amount of time. The question I've suggested here don't require the entire dataset. However, if you find yourself in a sitatution where you need to build a Bayesian model for a large dataset, consider some of the following tips to save time (and sanity).
+
+-   Start with a subset of the data. For example, select only one or a two year's, or a few routes to get a working model, then apply the working model to all of the relevant data.
+
+-   Start with simpler models and gradually add components. If you're working towards a model with varying intercepts and slopes, start by getting a working model of just the intercepts, then add the slopes.
+
+-   Run the models in parallel (assuming your computer has sufficient cores), use the `ulam(…, chains=4, cores = 4)` or `brm(chains = 4, cores = 4)` to run chains in parallel, or try `ulam(…, chains=3, cores = 3)` if your machine has a total of 4 cores, it's best not to leave one free for the operating system, etc.
+
+
+

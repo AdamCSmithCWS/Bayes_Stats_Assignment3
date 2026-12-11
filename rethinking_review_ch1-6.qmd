@@ -1,0 +1,1195 @@
+---
+title: "Statistical Rethinking: Review of Chapters 1–6"
+subtitle: "Foundations of Bayesian Workflow"
+format:
+  revealjs:
+    theme: simple
+    width: 1280
+    height: 720
+    margin: 0.06
+    smaller: true
+    code-overflow: wrap
+    slide-number: true
+    chalkboard: true
+    preview-links: auto
+    transition: fade
+    code-line-numbers: false
+    fig-align: center
+    include-in-header:
+      text: |
+        <style>
+          .reveal h2 { color: #1f4e79; }
+          .reveal .chapter { font-size: 0.55em; text-transform: uppercase;
+                             letter-spacing: 0.12em; color: #8a8a8a; }
+          .reveal .takeaway { border-left: 6px solid #c0504d; padding: 0.3em 0.8em;
+                              background: #f7f0ef; margin-top: 0.6em; font-size: 0.85em; }
+          .reveal .small { font-size: 0.7em; }
+          .reveal table { font-size: 0.7em; }
+          .reveal pre code { font-size: 0.85em; line-height: 1.25; }
+        </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+knitr:
+  opts_chunk:
+    fig.width: 6
+    fig.height: 4
+    dev: "png"
+    dpi: 150
+---
+
+## Bayesian modeling workflow foundations in Chapters 1 - 6
+::: {.chapter}
+Steps in a simple workflow
+:::
+
+1.  **Define a causal question** and draw a **DAG** of how you think the data arise *(Ch 1, 5, 6)*
+2.  Translate it into a **generative statistical model**: distributions, likelihood + priors *(Ch 2, 4)*
+3.  Check the priors with **prior predictive simulation** *(Ch 4)*
+4.  Simulate data with known parameters, **fit** the model to check it works as planned. *(Ch 2, 3, 4, 5, 6)*
+5.  **Fit** the model (to real data) to estimate the posterior (grid, `quap`, later MCMC) *(Ch 2, 4)*
+6.  **Sample** from the posterior to summarise estimates **predictions and contrasts** *(Ch 3, 4)*
+7.  Return to the DAG(s) to decide **which variables belong in a model to answer each question** *(Ch 5, 6)*
+
+
+::: {.takeaway}
+**Beyond packaged tests and star-gazing**: statistics has so much more to offer.
+And a model is only as good as the scientific (causal) reasoning that tells you what to put in it.
+:::
+
+# Chapter 1 · The Golem of Prague {background-color="#1f4e79"}
+
+## Statistical models are golems
+
+::: {.chapter}
+Chapter 1 - Define the causal question and build a model to fit.
+:::
+
+- A statistical model is a powerful but **mindless** device: it does exactly what it is told, with no regard for whether that makes sense
+- **Scientific hypotheses ≠ statistical hypotheses ≠ statistical models ≠ mechanistic models**
+- Statistical Rethinking describes tools for golem engineering
+  - Bayesian data analysis
+  - Graphical causal models (DAGs)
+  - *Model comparison (Chapter 7 and later)*
+  - *Multilevel models (Chapter 13 and later)*
+
+::: {.notes}
+The first chapter is a lot of philosophy, which is useful to get our heads into learning the full potential of Bayesian modeling. Tools for golem building. Scientific hypo are not the same as statistical hypo and so null hypothesis testing is not the same as scientific falsification, statistical models can be so much more than statistical hypothesis tests, and statistical models can be mechanistic but they don't have to be and they can be generative without being mechanistic
+:::
+
+# Chapter 2 · Small Worlds and Large Worlds {background-color="#1f4e79"}
+
+## The garden of forking data
+
+::: {.chapter}
+Chapter 2 - Counting ways the data can be produced. Generative models generate data
+:::
+
+:::: {.columns}
+::: {.column width="60%"}
+![](extra/fig2_2.jpg){width=400 height=200}
+
+- Bayesian inference **is counting**: more ways to produce the data ⇒ more plausible
+- New data? **Multiply** the old counts by the new counts
+- Earlier counts = prior information for the new observation
+- Normalise the counts → **probabilities**
+:::
+
+::: {.column width="40%"}
+A bag holds 4 marbles, each blue (●) or white (○).
+We draw with replacement and see **● ○ ●**.
+
+Count the ways each conjecture could produce these data:
+
+| Conjecture | Ways to produce ● ○ ● |
+|---|---|
+| ○○○○ | 0 × 4 × 0 = **0** |
+| ●○○○ | 1 × 3 × 1 = **3** |
+| ●●○○ | 2 × 2 × 2 = **8** |
+| ●●●○ | 3 × 1 × 3 = **9** |
+| ●●●● | 4 × 0 × 4 = **0** |
+:::
+::::
+
+
+## Draw one more black
+
+::: {.chapter}
+Chapter 2 - Counting ways the new data can be produced. Multiply the ways and normalize.
+:::
+
+:::: {.columns}
+::: {.column width="60%"}
+![](extra/fig2_2.jpg){width=400 height=200}
+
+- Bayesian inference **is counting**: more ways to produce the data ⇒ more plausible
+- New data? **Multiply** the old counts by the new counts
+- Earlier counts = prior information for the new observation
+- Normalise the counts → **probabilities**
+:::
+
+::: {.column width="40%"}
+We make another draw and get **●**.
+
+Multiply the ways to generate the previous draws with the ways to produce the new draw:
+
+| Conjecture | Ways to produce ● ○ ● ● |
+|---|---|
+| ○○○○ | 0 × 4 × 0 **x 0 = 0** |
+| ●○○○ | 1 × 3 × 1 **x 1 = 3** |
+| ●●○○ | 2 × 2 × 2 **x 2 = 16** |
+| ●●●○ | 3 × 1 × 3 **x 3 = 27** |
+| ●●●● | 4 × 0 × 4 **x 4 = 0** |
+:::
+::::
+
+
+## Draw one more black - count and normalize
+
+::: {.chapter}
+Chapter 2 - Counting ways the new data can be produced. Multiply the ways and normalize.
+:::
+
+:::: {.columns}
+::: {.column width="60%"}
+![](extra/fig2_2.jpg){width=400 height=200}
+
+- Bayesian inference **is counting**: more ways to produce the data ⇒ more plausible
+- New data? **Multiply** the old counts by the new counts
+- Earlier counts = prior information for the new observation
+- Normalise the counts → **probabilities**
+:::
+
+::: {.column width="40%"}
+
+Then normalize the counts.
+
+
+Divide by the sum of all possible ways (row totals) to get probabilities/plausibilities
+
+
+| Conjecture | Ways to produce ● ○ ● ● |
+|---|---|
+| ○○○○ | 0 × 4 × 0 x 0 = **0/46  = 0** |
+| ●○○○ | 1 × 3 × 1 x 1 = **3/46  = 0.06** |
+| ●●○○ | 2 × 2 × 2 x 2 = **16/46 = 0.35** |
+| ●●●○ | 3 × 1 × 3 x 3 = **27/46 = 0.59** |
+| ●●●● | 4 × 0 × 4 x 4 = **0/46  = 0** |
+:::
+::::
+
+## Building a model: the globe-tossing example
+
+::: {.chapter}
+Chapter 2 - Probability distributions and priors
+:::
+
+Toss a globe 9 times; record water (W) or land (L): **W L W W W L W L W** → 6 W out of 9.
+
+$$
+\begin{aligned}
+N &= \text{W}+\text{L} \\
+W &\sim \text{Binomial}(N, p) && \text{likelihood}\\
+p &\sim \text{Uniform}(0, 1) && \text{prior}
+\end{aligned}
+$$
+
+## The globe-tossing and Bayes Theorem
+
+::: {.chapter}
+Chapter 2 - Prior * the probability of the data.
+:::
+
+This is a very simple generative model. It describes how our observations of W and L were generated.
+
+$$
+\begin{aligned}
+N &= \text{W}+\text{L} \\
+W &\sim \text{Binomial}(N, p) && \text{likelihood}\\
+p &\sim \text{Uniform}(0, 1) && \text{prior}
+\end{aligned}
+$$
+**Bayes' theorem** ties the pieces together and tells us how to estimate the proportion of the globe that is water:
+
+$$
+\Pr(p \mid W, N) = \frac{\Pr(W \mid N, p)\,\Pr(p)}{\Pr(W \mid N)}
+\quad\Longleftrightarrow\quad
+\text{posterior} \propto \text{likelihood} \times \text{prior}
+$$
+
+- The likelihood is the relative number of ways to see the data for each value of $p$
+- The denominator is just the average likelihood, so the posterior sums to 1
+
+## Three ways to compute a posterior
+
+::: {.chapter}
+Chapter 2 - Fitting the model
+:::
+
+| Engine | Concept | Limitations |
+|---|---|---|
+| **Grid approximation** | Evaluate prior × likelihood at many parameter values | Explodes with >2–3 parameters |
+| **Quadratic approximation** (`quap`, `inla`) | Find the posterior peak, approximate with a (multivariate) Gaussian | Fails for skewed / bounded posteriors, small samples |
+| **MCMC** (`ulam`, Stan) | Draw samples directly from the posterior | Slower; requires (provides) diagnostics (Ch 9) |
+
+::: {.takeaway}
+The model is the same in all three cases; only the *approximation* of the posterior differs.
+:::
+
+## Grid approximation
+
+::: {.chapter}
+Chapter 2 - Fitting very simple models
+:::
+
+```{r}
+#| label: grid
+#| output-location: column
+#| fig-width: 5
+#| fig-height: 4.6
+library(rethinking)
+p_grid <- seq(0, 1, length.out = 100) # our grid
+
+prior_flat <- rep(1, 100) # uniform prior across grid
+prior_step <- ifelse(p_grid < 0.5, 0, 1) # alternate step prior
+
+lik <- dbinom(6, size = 9, prob = p_grid) # likelihood
+# probability of getting 6W/9 with each grid value of p
+
+post_flat <- lik * prior_flat # posterior likelihood * prior
+post_flat <- post_flat / sum(post_flat) # normalize so sums to 1
+post_step <- lik * prior_step
+post_step <- post_step / sum(post_step)
+
+plot(p_grid, post_step, type = "l", lwd = 2,
+     col = "firebrick", lty = 2,
+     xlab = "proportion water (p)",
+     ylab = "posterior probability")
+lines(p_grid, post_flat, lwd = 2)
+legend("topleft", bty = "n", lwd = 2,
+       lty = c(1, 2), col = c("black", "firebrick"),
+       legend = c("flat prior", "step prior (p ≥ 0.5)"))
+```
+
+::: {.notes}
+The prior changes the posterior, and that a prior of zero can never be
+"overcome" by data. Mention the three engines: grid approximation (only feasible with a
+few parameters), quadratic approximation (quap, Ch 4 onwards), and MCMC (Ch 9).
+Also mention that the prior plots represent the expected frequencies of observations under the prior. Like prior simulations.
+:::
+
+
+# Chapter 3 · Sampling the Imaginary {background-color="#1f4e79"}
+
+## Base rates: the vampire test
+
+::: {.chapter}
+Chapter 3 - Counting frequencies to estimate distributions
+:::
+
+- Test detects vampirism 95% of the time: $\Pr(+ \mid \text{vampire}) = 0.95$
+- False positive rate 1%: $\Pr(+ \mid \text{mortal}) = 0.01$
+- Vampires are rare: $\Pr(\text{vampire}) = 0.001$
+$$
+\Pr(\text{vampire} \mid +) = \frac{\Pr(+ \mid \text{vampire}) \times \Pr(\text{vampire})}{\Pr(+ \mid \text{vampire}) \times \Pr(\text{vampire}) + \Pr(+ \mid \text{mortal}) \times \Pr(\text{mortal})}
+$$
+
+$$
+\Pr(\text{vampire} \mid +) = \frac{0.95 \times 0.001}{0.95 \times 0.001 + 0.01 \times 0.999} \approx 0.087
+$$
+
+**Natural frequencies:** in 100,000 people, 100 are vampires → 95 test positive; of 99,900 mortals, 999 test positive. So 95 / (95 + 999) ≈ 8.7%.
+
+::: {.takeaway}
+Counting frequencies (or samples) is often easier than manipulating probability formulas, which is why the book works with samples from here on.
+:::
+
+::: {.notes}
+Biology hook: diagnostic tests for rare pathogens, eDNA detections of rare species.
+:::
+
+## Sampling from the posterior of the globe-tossing example
+
+::: {.chapter}
+Chapter 3 - Estimating means and uncertainty intervals
+:::
+
+```{r}
+#| label: samples
+library(rethinking)
+set.seed(100)
+samples <- sample(p_grid, size = 1e4, replace = TRUE, prob = post_flat)
+# samples from the posterior of the globe-tossing example 
+
+mean(samples)  # posterior mean proportion of water
+mean(samples > 0.5)             # posterior mass above 0.5 posterior samples
+PI(samples, prob = 0.89)        # 89% percentile interval
+HPDI(samples, prob = 0.89)      # 89% Highest posterior density interval
+```
+
+- **Intervals of defined boundaries:** "what is the probability that $p < 0.5$?"
+- **Intervals of defined mass:** percentile interval (PI) vs highest posterior density interval (HPDI); they differ when the posterior is skewed
+- 89% is an arbitrary interval, just like 95%
+
+## Posterior predictive checks
+
+::: {.chapter}
+Chapter 3 - Checking the model
+:::
+
+```{r}
+#| label: ppc
+#| output-location: column
+#| fig-width: 5
+#| fig-height: 3.2
+w_sim <- rbinom(1e4, size = 9, prob = samples) 
+# rbinom generates 1 observed count of W/9 tosses, 
+# for every value of p in samples
+barplot(table(factor(w_sim, levels = 0:9)) / 1e4,
+        col = ifelse(0:9 == 6, "firebrick", "grey70"),
+        border = NA,
+        xlab = "number of W in 9 tosses",
+        ylab = "posterior predictive probability")
+```
+
+- Simulating data from the model checks:
+    - the **code** (did the model work as expected)
+    - and the **model** (what aspects of the data are not well described)
+
+
+::: {.notes}
+The red bar is the observed value. Emphasize: we propagate the entire posterior,
+not just a point estimate, into the predictions.
+:::
+
+## Posterior predictive checks capture all uncertainty 
+
+::: {.chapter}
+Chapter 3 - Propagating uncertainty
+:::
+
+:::: {.columns}
+::: {.column width="40%"}
+```{r}
+#| label: ppc2
+#| fig-width: 5
+#| fig-height: 3.2
+#| echo: false
+w_sim <- rbinom(1e4, size = 9, prob = samples) 
+# rbinom generates 1 observed count of W/9 tosses, 
+# for every value of p in samples
+barplot(table(factor(w_sim, levels = 0:9)) / 1e4,
+        col = ifelse(0:9 == 6, "firebrick", "grey70"),
+        border = NA,
+        xlab = "number of W in 9 tosses",
+        ylab = "posterior predictive probability")
+```
+:::
+
+::: {.column width="60%"}
+![](extra/fig3_6.jpg){width=600 height=380}
+
+:::
+::::
+
+- Predictions carry **two** sources of uncertainty: in the parameter ($p$) *and* in the sampling process
+
+
+
+# Chapter 4 · Geocentric Models {background-color="#1f4e79"}
+
+## Why normal distributions?
+
+::: {.chapter}
+Chapter 4 - Generative, but not mechanistic
+:::
+
+- **Ontological:** the world is full of Gaussian distributions: many small *additive* fluctuations sum to a Gaussian (e.g., random walks on a football field). Small *multiplicative* effects are approximately additive; large ones are additive on the log scale
+- **Epistemological:** Information theory (more in Chapter 7 and 10): if all we are willing to assume is a mean and variance, the Gaussian is the most conservative (maximum entropy) choice
+- Linear regression is "geocentric": often a good descriptive approximation, but not a mechanistic explanation
+
+## The language of models - Gaussian model of height
+
+::: {.chapter}
+Chapter 4 - Statistical model of weight on height, distributions and priors
+:::
+
+$$
+\begin{aligned}
+h_i &\sim \text{Normal}(\mu_i, \sigma) && \text{likelihood}\\
+\mu_i &= \alpha + \beta (x_i - \bar{x}) && \text{linear model (deterministic centered height)}\\
+\alpha &\sim \text{Normal}(178, 20) && \text{priors}\\
+\beta &\sim \text{Log-Normal}(0, 1)\\
+\sigma &\sim \text{Uniform}(0, 50)
+\end{aligned}
+$$
+
+::: {.notes}
+This is the !Kung San height (Howell1) example: adult height regressed on weight.
+Note that "~" means stochastic and "=" means deterministic. Centering weight makes
+alpha interpretable as the expected height at average weight.
+:::
+
+## Prior predictive simulation
+
+::: {.chapter}
+Chapter 4 - Checking that the prior makes sense
+:::
+
+```{r}
+#| label: prior-pred
+#| echo: false
+#| fig-width: 10
+#| fig-height: 3.6
+set.seed(2971)
+N <- 100
+a  <- rnorm(N, 178, 20)
+b1 <- rnorm(N, 0, 10)
+b2 <- rlnorm(N, 0, 1)
+xbar <- 45
+par(mfrow = c(1, 2), mar = c(4, 4, 2.5, 1))
+for (k in 1:2) {
+  b <- if (k == 1) b1 else b2
+  plot(NULL, xlim = c(30, 60), ylim = c(-100, 400),
+       xlab = "weight (kg)", ylab = "height (cm)",
+       main = if (k == 1) "β ~ Normal(0, 10)" else "β ~ Log-Normal(0, 1)")
+  abline(h = 0, lty = 2, col = "grey40")
+  abline(h = 272, lty = 1, col = "grey40")
+  for (i in 1:N) {
+    lines(c(30, 60), a[i] + b[i] * (c(30, 60) - xbar),
+          col = adjustcolor("black", alpha.f = 0.25))
+  }
+}
+```
+
+- Simulate from the priors is like fitting the model to no data: do they imply plausible outcomes?
+- Dashed line = zero height; solid line = tallest person ever recorded (272 cm)
+- Left: many impossible relationships. Right: positive slopes, plausible range
+
+::: {.notes}
+This is not "peeking" at the data; we use only background knowledge (heights are
+positive, taller people tend to be heavier). ~2 min here.
+:::
+
+## Fitting with `quap` and estimating approximately normal posteriors
+
+::: {.chapter}
+Chapter 4 - Sampling from the posterior with a quick approximation
+:::
+
+```{r}
+#| label: quap height-weight
+library(rethinking)
+data(Howell1); d2 <- Howell1[Howell1$age >= 18, ]
+xbar <- mean(d2$weight)
+
+m4.3 <- quap(
+  alist(height ~ dnorm(mu, sigma),
+    mu <- a + b * (weight - xbar),
+    a ~ dnorm(178, 20),
+    b ~ dlnorm(0, 1),
+    sigma ~ dunif(0, 50)), data = d2)
+
+precis(m4.3)
+```
+
+- `quap` finds the posterior mode and the curvature there (a multivariate Gaussian)
+- Tables of coefficients are hard to read once models grow: **plot posterior predictions**
+- `link()`: posterior distribution of $\mu$ (uncertainty in the *mean*)
+- `sim()`: posterior predictive distribution of heights (adds $\sigma$; much wider)
+
+
+## Fitting with `brms` 
+
+::: {.chapter}
+Side quest: using brms to fit the height model
+:::
+
+```{r}
+#| echo: false
+library(brms)
+m4.3brms <- readRDS("extra/m4_3_brms.rds")
+
+```
+
+```r
+
+data(Howell1); d2 <- Howell1[Howell1$age >= 18, ]
+xbar <- mean(d2$weight)
+d2$weight_c <- d2$weight - xbar
+detach("package:rethinking", unload = TRUE) # rethinking and brms conflict
+library(brms)
+library(cmdstanr)
+
+m4.3brms <- brm(
+  data   = d2,
+  family = gaussian,
+  height ~ 1 + weight_c,
+  prior  = c(
+    prior(normal(178, 20), class = Intercept),
+    prior(lognormal(0, 1), class = b, lb = 0),       # b ~ dlnorm(0, 1)
+    prior(uniform(0, 50),  class = sigma, ub = 50)   # sigma ~ dunif(0, 50)
+  ),
+  backend   = "cmdstanr", # always more up to date than default rstan
+  algorithm = "laplace", # quadratic approximation, default is MCMC
+  #sample_prior = "only", # easy way to generate prior predictions using brms
+  seed = 4
+)
+```
+
+```{r}
+# equivalent of precis()
+posterior_summary(m4.3brms, probs = c(0.055,0.945), variable = c("b_Intercept","b_weight_c","sigma")) 
+
+```
+
+## Plotting posterior draws of the predicted relationship
+
+::: {.chapter}
+Chapter 4 - sampling from the posterior to check predictions
+:::
+
+:::: {.columns}
+::: {.column width="40%"}
+```r
+# extract 50 samples from the posterior
+post <- extract.samples(m4.3, n=50)
+
+# display raw data and sample size
+plot(d2$weight, d2$height, 
+      xlim=range(d2$weight), 
+      ylim=range(d2$height),
+     col=rangi2, 
+     xlab="weight", ylab="height")
+
+# plot the lines, with transparency
+for(i in 1:50){
+curve(post$a[i] + post$b[i]*(x-mean(d2$weight)) ,
+col=col.alpha("black",0.3) , add=TRUE )
+}
+
+```
+:::
+::: {.column width="60%"}
+```{r}
+#| echo: false
+#| fig-width: 5
+#| fig-height: 3.5
+
+library(rethinking)
+# extract 50 samples from the posterior
+post <- extract.samples(m4.3, n=50)
+
+# display raw data and sample size
+plot(d2$weight, d2$height, 
+      xlim=range(d2$weight), 
+      ylim=range(d2$height),
+     col=rangi2, 
+     xlab="weight", ylab="height")
+# plot the lines, with transparency
+for(i in 1:50){
+curve(post$a[i] + post$b[i]*(x-mean(d2$weight)) ,
+col=col.alpha("black",0.3) , add=TRUE )
+}
+```
+:::
+::::
+
+## Beyond straight lines
+
+::: {.chapter}
+Chapter 4 - Alternative generative (not mechanistic) models
+:::
+
+- **Polynomial regression:** add $x^2, x^3, \ldots$ to $\mu$. Standardise predictors first. Flexible but hard to interpret and badly behaved at the edges of the data
+- **B-splines:** divide the predictor range with knots; $\mu$ is a weighted sum of local basis functions (cherry blossom example)
+- Both are still **linear models**: linear in the parameters, not necessarily in the predictor
+
+::: {.takeaway}
+Ch 4 workflow: write the model → prior predictive check → fit → plot `link`/`sim` intervals against the data.
+:::
+
+
+```{r}
+#| label: dag-setup
+#| echo: false
+library(ggplot2)
+library(dagitty)
+library(ggdag)
+
+# Text-only nodes (like shape=plaintext), arrows stop short of the labels
+draw_dag <- function(d) {
+  tidy_dagitty(d) |>
+    ggplot(aes(x = x, y = y, xend = xend, yend = yend)) +
+    geom_dag_edges(edge_width = 0.8) +
+    geom_dag_text(colour = "black", size = 9) +
+    scale_x_continuous(expand = expansion(add = 0.4)) +
+    scale_y_continuous(expand = expansion(add = 0.4)) +
+    coord_cartesian(clip = "off") +
+    theme_dag()
+}
+```
+
+
+## Splines in the wild - Penalized smooths
+
+::: {.chapter}
+Side quest: Bayesian splines = smooth effects.
+:::
+
+- Spline models or **GAMs** for Generalized Additive Models, are quite easy to access through `brms`.
+
+:::: {.columns}
+::: {.column width="50%"}
+```{r}
+library(rethinking)
+
+data(cherry_blossoms)
+d <- cherry_blossoms
+
+
+```
+
+```r
+detach("package:rethinking", unload = TRUE) #rethinking and brms conflict
+library(brms)
+library(cmdstanr)
+
+m4.7brms <- brm(
+  data   = d, # brms automatically drops NA rows
+  family = gaussian,
+  doy ~ 1 + s(year), # s() syntax - "smooth"
+  prior  = c(
+    prior(normal(100, 10), class = Intercept),
+    prior(exponential(1),  class = sigma)   # sigma ~ dexp(1)
+  ),
+  backend   = "cmdstanr", # always more up to date than default rstan
+  seed = 4,
+  cores = 4,
+)
+```
+```{r}
+#| echo: false
+library(brms)
+m4.7brms <- readRDS("extra/m4_7_brms.rds")
+
+```
+
+:::
+
+::: {.column width="50%"}
+```{r}
+#| fig.height: 2.5 
+library(ggplot2)
+
+ce <- conditional_effects(m4.7brms, effects = "year")
+
+plot(ce, plot = FALSE)[[1]] +
+  geom_point(data = d, aes(x = year, y = doy),
+             inherit.aes = FALSE, alpha = 0.3, colour = "steelblue") +
+  labs(x = "Year", y = "Day of first blossom")+
+  theme_bw()
+```
+:::
+::::
+
+# Chapter 5 · The Many Variables & the Spurious Waffles {background-color="#1f4e79"}
+
+## Spurious association: waffles and divorce
+
+::: {.chapter}
+Chapter 5 - DAGs, causal models, and which variables to include
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+- US states with more Waffle House restaurants have higher divorce rates. Spurious association, surely not causal.
+- Divorce rate (D) is also associated with **marriage rate (M)** and **median age at marriage (A)**
+- Is the M → D association causal, or is it produced by A?
+
+Two candidate DAGs make different **testable implications**:
+
+- DAG 1 implies D and M remain associated given A
+- DAG 2 implies $D \perp\!\!\!\perp M \mid A$
+:::
+
+::: {.column width="45%"}
+```{r}
+#| echo: false
+#| fig.height: 1.5
+#| fig.width: 2.5
+library(dagitty)
+library(ggdag)
+
+dag <- dagitty("dag {
+  A -> M
+  A -> D
+  M -> D
+}")
+coordinates(dag) <- list(x = c(A = 0, M = 1, D = 2),
+                         y = c(A = 0, M = 1, D = 0))
+
+draw_dag(dag)
+```
+
+```{r}
+#| echo: false
+#| fig.height: 1.5
+#| fig.width: 2.5
+  
+  dag <- dagitty("dag {
+  A -> M
+  A -> D
+}")
+coordinates(dag) <- list(x = c(A = 0, M = 1, D = 2),
+                         y = c(A = 0, M = 1, D = 0))
+
+draw_dag(dag)
+```
+:::
+::::
+
+::: {.notes}
+DAGs are introduced here as a way of being explicit about causal assumptions and
+deriving what should and should not be associated. They are qualitative: they say
+nothing about functional forms.
+:::
+
+## Multiple regression answers a specific question - e.g., DAG 2
+
+::: {.chapter}
+Chapter 5 - DAGs, causal models, and which variables to include
+:::
+
+```r
+m5.3 <- quap(
+  alist(
+    D ~ dnorm(mu, sigma),
+    mu <- a + bM * M + bA * A,     # all variables standardised
+    a ~ dnorm(0, 0.2),
+    bM ~ dnorm(0, 0.5),
+    bA ~ dnorm(0, 0.5),
+    sigma ~ dexp(1)
+  ), data = d)
+```
+
+- Each coefficient answers: *once I know all the other predictors, what is the value of also knowing this one?*
+- Result: $\beta_A$ stays clearly negative; $\beta_M$ shrinks to near zero → consistent with **DAG 2** which implies $D \perp\!\!\!\perp M \mid A$
+- Three useful plots: **predictor residual** plots, **posterior prediction** plots (observed vs predicted), **counterfactual** plots (intervene on one variable, simulate the consequences through the DAG)
+
+## Masked relationships and categorical variables
+
+::: {.chapter}
+Chapter 5 - DAGs, causal models, and admitting defeat...
+:::
+
+:::: {.columns}
+::: {.column width="50%"}
+**Masking (primate milk)**
+
+- Milk energy (K) vs neocortex % (N): weak alone
+- K vs body mass (M): weak alone
+- N and M are positively correlated but affect K in **opposite** directions
+- Together, both effects appear clearly
+
+```{r}
+#| echo: false
+#| fig.height: 1.2
+#| fig.width: 2.5
+  
+  dag <- dagitty("dag {
+  M -> N
+  M -> K
+  N -> K
+}")
+coordinates(dag) <- list(x = c(M = 0, N = 2, K = 1),
+                         y = c(M = 1, N = 1, K = 0))
+
+draw_dag(dag)
+
+```
+:::
+
+::: {.column width="50%"}
+Sometimes the data cannot distinguish among:
+
+```{r}
+#| echo: false
+#| fig.height: 1.2
+#| fig.width: 2.5
+  
+  dag <- dagitty("dag {
+  N -> M
+  M -> K
+  N -> K
+}")
+coordinates(dag) <- list(x = c(M = 0, N = 2, K = 1),
+                         y = c(M = 1, N = 1, K = 0))
+
+draw_dag(dag)
+```
+
+```{r}
+#| echo: false
+#| fig.height: 1.3
+#| fig.width: 2.5
+  
+  dag <- dagitty("dag {
+  U -> N
+  U -> M
+  M -> K
+  N -> K
+}")
+coordinates(dag) <- list(x = c(M = 0, N = 2, K = 1, U = 1),
+                         y = c(M = 1, N = 1, K = 0, U = 1))
+
+draw_dag(dag)
+```
+:::
+::::
+
+::: {.notes}
+Sometimes the data can't distinguish among DAGS because the DAGs imply the same set of (or lack of) conditional independencies
+:::
+
+
+## Categorical variables and posterior contrasts
+
+::: {.chapter}
+Chapter 5 - Fitting/building the models and posterior distributions of differences.
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+**Categorical predictors**
+
+- *Indicator (dummy)* variable: one category is a baseline (e.g., female = $\alpha$, male = $\alpha + \beta$), which implies more prior uncertainty for one category than the other
+$$
+\mu_i = \alpha + \beta m_i, \alpha \sim \text{N}(178, 20), \beta \sim \text{N}(0, 10)
+$$
+
+- *Index* variables: Same prior for all categories, scale to many categories (and multilevel models)
+$$
+\mu_i = \alpha_{\text{SEX}[i]}, \quad \alpha_j \sim \text{N}(178, 20)
+$$
+
+:::
+
+::: {.column width="40%"}
+- Contrasts from the posterior samples
+```{r}
+#| echo: true
+#|
+data(Howell1)
+
+d <- Howell1
+d$sex <- ifelse(d$male==1 , 2 , 1) #index
+m5.8 <- quap(
+  alist(
+    height ~ dnorm(mu , sigma),
+    mu <- a[sex] , # index a[1] or a[2]
+    a[sex] ~ dnorm(178 , 20),
+    sigma ~ dunif(0 , 50)
+    ) , data=d)
+
+post <- extract.samples(m5.8)
+post$diff_mf <- post$a[,2] - post$a[,1] #male - female
+precis(post , depth=2)
+```
+:::
+::::
+
+::: {.notes}
+Stress the contrast computation: compute the difference in posterior samples
+(e.g., a[1] - a[2]), then summarise. Don't compare whether two intervals overlap.
+:::
+
+
+
+# Chapter 6 · The Haunted DAG & the Causal Terror {background-color="#1f4e79"}
+
+## Selection creates correlation (Berkson's paradox)
+
+::: {.chapter}
+Chapter 6 - Multiple DAGs and multiple models to answer specific questions
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+Simulated funding data (similar process acts on publication process)
+```{r}
+#| label: berkson
+#| echo: false
+#| fig-width: 4
+#| fig-height: 4
+set.seed(1914)
+N  <- 200
+nw <- rnorm(N)   # newsworthiness
+tw <- rnorm(N)   # trustworthiness
+s  <- nw + tw
+sel <- s >= quantile(s, 0.9)  # top 10% funded
+#par(oma = c(1, 1, 1, 1)) 
+plot(nw, tw, pch = 16,
+     col = ifelse(sel, "firebrick", "grey70"),
+     xlab = "newsworthiness",
+     ylab = "trustworthiness",
+     bty = "n")
+abline(lm(tw[sel] ~ nw[sel]),
+       col = "firebrick", lwd = 2)
+
+```
+:::
+
+::: {.column width="45%"}
+- Two **independent** traits; grant panels fund the top 10% on the sum of trustworthiness and newsworthiness
+- Among funded studies, the traits are **negatively** correlated
+- Adding a variable to a regression can do the same thing - Collider Bias or Post-treatment Bias
+:::
+::::
+
+::: {.notes}
+Biology hook: publication bias, studies only of individuals that survived to sampling,
+museum collections. This sets up the theme: adding variables is not "free" or "safe".
+:::
+
+## Three hazards of adding predictors
+
+::: {.chapter}
+Chapter 6 - Ensuring the models answer the right questions
+:::
+
+**1. Multicollinearity** (left and right leg length → height)
+
+- Each leg's coefficient is very uncertain; their **sum** is precisely estimated
+- The posterior uncertainty is right: it answers a question we didn't mean to ask. 
+
+**2. Post-treatment bias** - Don't control for consequences of the treatment (**pipe**)
+
+- Conditioning on F **blocks the path** through which T acts → T appears to do nothing
+```{r}
+#| echo: false
+#| fig.height: 0.5
+
+plant_dag <- dagitty( "dag {
+    H_0 -> H_1
+    F -> H_1
+    T -> F
+}")
+coordinates( plant_dag ) <- list( x=c(H_0=0,T=2,F=1.5,H_1=1) ,
+                                  y=c(H_0=0,T=0,F=0,H_1=0) )
+drawdag( plant_dag )
+```
+
+**3. Collider bias** - Adding collider to the model induces a false association
+```{r}
+#| echo: false
+#| fig.height: 0.5
+
+happy_dag <- dagitty( "dag {
+    H -> M
+    A -> M
+}")
+coordinates( happy_dag ) <- list( x=c(H=0,M=1,A=2) ,
+                                  y=c(H=0,M=0,A=0) )
+drawdag( happy_dag )
+```
+
+- Age has no effect on happiness, but **conditioning on marriage** makes age and happiness appear negatively associated
+
+::: {.notes}
+Use the DAGs on the next slide to show that 2 is a pipe and 3 is a collider.
+
+:::
+
+## The four elemental confounds
+
+::: {.chapter}
+Chapter 6 - Causal science and models
+:::
+
+:::: {.columns}
+::: {.column width="25%"}
+**Fork**
+
+```{r}
+#| echo: false
+#| fig-height: 2.5
+#| fig-width: 3
+dagify(X ~ Z, Y ~ Z,
+       coords = list(x = c(X = 0, Z = 1, Y = 2),
+                     y = c(X = 0, Z = 1, Y = 0))) |>
+  draw_dag()
+```
+$X \perp\!\!\!\perp Y \mid Z$
+
+Conditioning on Z **closes** the path
+:::
+
+::: {.column width="25%"}
+**Pipe**
+
+```{r}
+#| echo: false
+#| fig-height: 2.5
+#| fig-width: 3
+dagify(Z ~ X, Y ~ Z,
+       coords = list(x = c(X = 0, Z = 1, Y = 2),
+                     y = c(X = 0, Z = 0, Y = 0))) |>
+  draw_dag()
+```
+$X \perp\!\!\!\perp Y \mid Z$
+
+Conditioning on Z **closes** the path (post-treatment bias)
+:::
+
+::: {.column width="25%"}
+**Collider**
+
+```{r}
+#| echo: false
+#| fig-height: 2.5
+#| fig-width: 3
+dagify(Z ~ X + Y,
+       coords = list(x = c(X = 0, Z = 1, Y = 2),
+                     y = c(X = 1, Z = 0, Y = 1))) |>
+  draw_dag()
+```
+$X \perp\!\!\!\perp Y$ unless we condition on Z
+
+Conditioning on Z **opens** the path
+:::
+
+::: {.column width="25%"}
+**Descendant**
+
+```{r}
+#| echo: false
+#| fig-height: 2.5
+#| fig-width: 3
+dagify(Z ~ X + Y, D ~ Z,
+       coords = list(x = c(X = 0, Z = 1, Y = 2, D = 1),
+                     y = c(X = 2, Z = 1.3, Y = 2, D = 0))) |>
+  draw_dag()
+```
+Conditioning on D partly conditions on Z
+
+Effect depends on what Z is
+:::
+::::
+::: {.takeaway}
+Every DAG, no matter how complex, is built from these four relations. Knowing these confounds clarifies which variables to include and which to leave out.
+:::
+
+## The haunted DAG
+
+::: {.chapter}
+Chapter 6 - Unknown causes
+:::
+
+:::: {.columns}
+::: {.column width="45%"}
+
+```{r}
+#| echo: false
+#| fig-height: 3
+
+haunted_dag <- dagitty( "dag {
+    G -> P
+    G -> C
+    P -> C
+    U -> P
+    U -> C
+}")
+coordinates( haunted_dag ) <- list(x = c(G = 0, P = 1, C = 1, U = 1.5),
+                     y = c(G = 0, P = 0, C = 2, U = 1))
+drawdag( haunted_dag )
+
+```
+:::
+
+::: {.column width="55%"}
+- Unmeasured causes can haunt a model even when unmeasured or unknown
+- Effect of grandparents' education (G) on children's (C), via parents (P)
+- An **unobserved** neighbourhood effect (U) influences P and C
+- P is a **collider** on G → P ← U → C on the backdoor path from G → C 
+- Conditioning on P to get the direct effect of G **opens** that path; the G coefficient can even flip sign
+:::
+::::
+
+## The backdoor criterion
+
+::: {.chapter}
+Chapter 6 - Tools to match the model to the causal question
+:::
+
+:::: {.columns}
+::: {.column width="55%"}
+To estimate the causal effect of X on Y:
+
+1. List **all paths** between X and Y
+2. Classify each as **open or closed** (a path is closed if it contains an unconditioned collider)
+3. Identify **backdoor paths** (those with an arrow *into* X)
+4. Choose variables that **close every open backdoor path** without opening new ones
+
+```r
+library(dagitty)
+dag_6.2 <- dagitty("dag {
+  A -> D; A -> M -> D
+  A <- S -> M
+  S -> W -> D
+}")
+# sets of variables to include if modeling the effect of W on D
+adjustmentSets(dag_6.2, exposure = "W", outcome = "D")
+#> { A, M }
+#> { S }
+```
+:::
+
+::: {.column width="45%"}
+**Waffles revisited**: S = South
+
+```{r}
+#| echo: false
+#| fig-height: 3
+
+dag_6.2 <- dagitty("dag {
+  A -> D; A -> M -> D
+  A <- S -> M
+  S -> W -> D
+}")
+coordinates( dag_6.2 ) <- list(x = c(S = 0, A = 0, M = 1, D = 2, W = 2),
+                     y = c(S = 0, A = 2, M = 1, D = 2, W = 0))
+drawdag( dag_6.2 )
+
+```
+The DAG also implies testable conditional independencies (`impliedConditionalIndependencies()`), which let us check it against data.
+:::
+::::
+
+::: {.notes}
+Point out that the backdoor criterion is about the *causal* question you ask: a different
+exposure gives a different adjustment set. Ask students to find the adjustment set for
+the total effect of A on D in this DAG. Answer: {S}. The backdoor paths A <- S -> M -> D
+and A <- S -> W -> D both pass through the fork at S; conditioning on M would block part
+of A's causal effect (a pipe), so M must stay out.
+:::
+
+# Wrap-up {background-color="#1f4e79"}
+
+## Take-home messages
+
+1. Bayesian models are very flexible, built to match the question, and often very intuitive.
+2. Workflow helps to ensure accurate inference
+3. **Bayesian inference is counting** the ways data could arise, weighted by prior plausibility
+4. The **posterior is a distribution**; work with **samples** to summarise and predict
+5. **Simulate before and after fitting**: prior predictive checks for priors, simulate data to confirm model works as expected, posterior predictions for model-validation, predictions, counter-factuals etc.
+6. Regression coefficients answer **conditional** questions: each depends on what else is in the model
+7. Adding predictors can **remove** bias (forks) or **create** it (colliders, pipes, post-treatment variables)
+8. **Draw the DAG first.** Model choice for causal inference follows from your scientific assumptions, not from fit statistics
+
+::: {.notes}
+Point to Chapter 7 (overfitting, information criteria): predictive accuracy and
+causal correctness are different goals, a point that becomes central next.
+:::
+

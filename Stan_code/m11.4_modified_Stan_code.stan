@@ -25,12 +25,9 @@ model{
 generated quantities{
     vector[n_observations] log_lik;
      vector[n_observations] p;
-     real diff;
-     
     for ( i in 1:n_observations ) {
         p[i] = a[actor[i]] + b[treatment[i]];
         p[i] = inv_logit(p[i]);
     }
-    diff = a[1]-b[1];
     for ( i in 1:n_observations ) log_lik[i] = binomial_lpmf( pulled_left[i] | 1 , p[i] );
 }

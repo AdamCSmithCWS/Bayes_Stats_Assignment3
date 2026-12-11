@@ -26,10 +26,10 @@ Here's a section from Chapter 6 in Solomon Kurtz's brms version of rethinking.
 
 It helped me understand the next example by mapping out the sequence of events McElreath described in the second paragraph:
 
--   seed and sprout plants
--   measure heights
--   apply different antifungal soil treatments (i.e., the experimental manipulation)
--   measure (a) the heights and (b) the presence of fungus
+- seed and sprout plants
+- measure heights
+- apply different antifungal soil treatments (i.e., the experimental manipulation)
+- measure (a) the heights and (b) the presence of fungus
 
 Based on the design, let's simulate our data.
 
